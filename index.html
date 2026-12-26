@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Darts scorer</title>
+<meta name="claude:search" content="A darts scorer that watches a real dartboard through a phone camera. It finds the board, spots each dart as it lands, works out the segment and keeps the 501 or 301 score for up to four players, double out, with checkout hints and a spoken caller. One dart each at the bull can decide who throws first. Darts can also be tapped in by hand on a drawn board. Dark green page with large cream numbers. Also known as an automatic darts scoring app or dart counter.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0d2b23;--deep:#071b16;--line:#2c5446;--ink:#f6ecd2;--dim:#a9bfae;--red:#dd3a3d;--cream:#ead9b0;--num:"Barlow Condensed","Arial Narrow",sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;background:transparent;font-weight:600;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button.main{background:var(--red);border-color:var(--red);color:#fff}
+:focus-visible{outline:3px solid var(--cream);outline-offset:2px}
+[hidden]{display:none!important}
+#app{height:100%;display:grid;grid-template:auto minmax(0,1fr) auto auto/minmax(0,1fr)}
+header{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 16px}
+h1{font:600 22px/1 var(--num);margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{padding:0 12px}
+#stage{position:relative;background:var(--deep);overflow:hidden}
+#view,#board{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#board{height:calc(100% - 58px);padding:6px;touch-action:manipulation;cursor:pointer}
+#board text{font:600 17px var(--num);fill:var(--ink);text-anchor:middle;dominant-baseline:central;pointer-events:none}
+video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
+#msg{position:absolute;left:10px;right:10px;top:10px;margin:0 auto;width:fit-content;max-width:calc(100% - 20px);padding:7px 14px;border-radius:8px;background:rgba(7,27,22,.9);font-weight:500;text-align:center;pointer-events:none}
+#tools{position:absolute;left:10px;right:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;pointer-events:none}
+#tools button{pointer-events:auto;background:var(--deep)}
+#tools button.main{background:var(--red)}
+#turn{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr)) auto;gap:8px;padding:10px 16px 4px}
+.slot{height:60px;padding:0 4px;font:600 28px/1 var(--num);background:var(--deep);position:relative}
+.slot{white-space:nowrap}
+#turn:has(#s3:not([hidden])) .slot{font-size:22px}
+.slot.empty{overflow:hidden;text-overflow:ellipsis;color:var(--dim);font-size:18px}
+.slot.sel{border:3px solid var(--cream)}
+.slot small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 13px/1.1 Barlow,sans-serif;color:var(--cream);margin-top:3px}
+#total{font:700 44px/60px var(--num);min-width:74px;text-align:right;font-variant-numeric:tabular-nums}
+#acts{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+#hint{flex:1;font-weight:500;color:var(--cream);line-height:1.25}
+#players{display:flex;gap:0;border-top:1px solid var(--line);margin-top:6px}
+.p{flex:1 1 0;padding:8px 8px 10px 16px;color:var(--dim);border-left:1px solid var(--line)}
+.p:first-child{border-left:0}
+.p.on{flex-grow:1.5;background:var(--cream);color:#1c1a15}
+.p b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p output{display:block;font:700 clamp(44px,13vw,64px)/.95 var(--num);font-variant-numeric:tabular-nums}
+.p.on output{font-size:clamp(64px,21vw,104px)}
+.p.on.bust output{color:#b3161c}
+.p span{font-size:14px;white-space:nowrap}
+.sc{display:flex;align-items:center;gap:12px}
+.lg{display:grid;justify-items:center;font:700 32px/1 var(--num);color:var(--cream);font-variant-numeric:tabular-nums}
+.lg small{font:500 13px/1.2 Barlow,sans-serif;color:var(--dim)}
+.p.on .lg{font-size:48px;color:#1c1a15}.p.on .lg small{color:#5a5340}
+.p i{display:block;font:600 18px/1.25 var(--num);white-space:pre;color:var(--cream)}
+.p.on i{font-size:30px;line-height:1.15;color:#b3161c}
+#players.many{flex-direction:row;flex-wrap:wrap;align-content:flex-start}
+#players.many .p{flex:1 1 30%;padding:6px 8px 8px 12px;border-top:0;border-left:1px solid var(--line)}
+#players.many .p output{font-size:44px}
+#players.many .p.on{order:-1;flex-basis:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:4px 16px;border-left:0}
+#players.many .p.on b{font-size:20px;align-self:end}#players.many .p.on span{align-self:start}
+#players.many .p i{font-size:16px}#players.many .p.on i{grid-area:3/1/4/3;font-size:28px}
+#players.many .p .sc{gap:8px}#players.many .p .lg{font-size:26px}#players.many .p.on .lg{font-size:44px}
+#players.many .p.on span{grid-area:2/1}#players.many .p.on .sc{grid-area:1/2/3/3;flex-direction:row-reverse;gap:18px}#players.many .p.on output{font-size:clamp(64px,19vw,84px);line-height:.95;padding:0}
+dialog{border:0;border-radius:12px;background:var(--bg);color:var(--ink);width:min(440px,calc(100vw - 24px));max-height:calc(100% - 24px);padding:20px;overflow:auto}
+dialog::backdrop{background:rgba(3,12,10,.75)}
+dialog h2{font:600 28px/1.05 var(--num);margin:0 0 14px}
+fieldset{border:0;padding:0;margin:0 0 16px}legend{padding:0;margin-bottom:6px;font-weight:600}
+.row{display:flex;gap:8px;margin-bottom:8px}
+.row label.pick{flex:1;position:relative}
+.pick input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.pick span{display:grid;place-items:center;height:48px;border:1px solid var(--line);border-radius:8px;font:600 22px var(--num)}
+.pick input:checked+span{background:var(--cream);color:#1c1a15;border-color:var(--cream)}
+.pick input:focus-visible+span{outline:3px solid var(--cream);outline-offset:2px}
+input[type=text]{flex:1;height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--deep);font-size:16px}
+#legrow{align-items:center}#legrow button{flex:0 0 48px;height:48px;padding:0;font:600 28px/1 var(--num)}#legrow input{flex:0 1 72px;width:72px;padding:0;height:48px;text-align:center;font:700 28px var(--num)}#legrow span{font-weight:500}
+#who .pick span,#calls .pick span{font-size:19px}
+.note{color:var(--dim);font-size:15px}
+ol,dialog p{margin:0 0 14px;padding:0}ol{padding-left:22px}li{margin-bottom:8px}
+#whose .pick span{height:58px;font-size:20px;line-height:1.1;text-align:center;align-content:center;padding:0 6px}
+#whose small{font:500 14px/1.2 Barlow,sans-serif}
+#entry{display:flex;align-items:center;gap:14px;margin:4px 0 12px;min-height:72px}
+#typed{font:700 72px/1 var(--num);min-width:108px;font-variant-numeric:tabular-nums}
+#leaves{flex:1;color:var(--cream);font-weight:500;line-height:1.3}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}
+#pad button{height:54px;font:600 28px/1 var(--num);background:var(--deep);touch-action:manipulation}
+#pad button.word{font-size:20px}
+#type,#undo{padding:0 12px;white-space:nowrap}
+#credit{font-size:13px}#credit a{color:inherit}
+#tally{color:var(--dim);font-size:14px}
+.end{display:flex;gap:8px;justify-content:flex-end}
+@media(max-width:375px){#who .pick span,#calls .pick span{font-size:17px}}
+@media(min-width:760px){
+ #app{grid-template:auto auto minmax(0,1fr)/minmax(0,1.25fr) minmax(300px,1fr)}
+ header{grid-column:1/-1}#stage{grid-row:2/4}#turn{padding:16px 20px;align-content:start}
+ #players{flex-direction:column;margin:0;align-self:stretch}
+ .p{border-left:0;border-top:1px solid var(--line);padding:10px 20px}.p:first-child{border-top:0}
+ .p output{font-size:clamp(48px,7vh,72px)}.p.on output{font-size:clamp(96px,20vw,220px);line-height:.85;padding:6px 0}
+}
+@media(max-height:560px) and (min-width:560px){
+ #score{width:min(640px,calc(100vw - 24px));padding:12px 16px}#score[open]{display:grid;grid-template-columns:1fr 1fr;column-gap:20px;align-content:start}
+ #score h2{margin:0 0 8px}#pad{grid-column:2;grid-row:1/5;margin:0}#pad button{height:48px}#score .end{align-self:end}
+ #app{grid-template:auto auto minmax(0,1fr)/minmax(0,1fr) minmax(280px,1fr)}
+ header{grid-column:1/-1}#stage{grid-row:2/4}#turn{padding:8px 12px}.slot{height:48px}#total{line-height:48px;font-size:36px}
+ #board{left:70px;width:calc(100% - 70px);height:100%}#tools{right:auto;flex-direction:column}#msg{margin:0;max-width:60%} 
+ #players{margin:0;flex-direction:row}.p{padding:4px 12px;border-top:0;border-left:1px solid var(--line)}.p output{font-size:36px}.p.on output{font-size:68px;line-height:.9;padding:0}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1 id="title">Darts scorer</h1>
+    <button id="voice" aria-pressed="true">Voice on</button>
+    <button id="game">Game</button>
+  </header>
+  <main id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="view" hidden></canvas>
+    <svg id="board" viewBox="-212 -212 424 424" role="application" aria-label="Dartboard. Tap where the dart landed."></svg>
+    <p id="msg" role="status" hidden></p>
+    <div id="tools"></div>
+  </main>
+  <section id="turn" aria-label="This turn">
+    <button class="slot" id="s0"></button><button class="slot" id="s1"></button><button class="slot" id="s2"></button><button class="slot" id="s3" hidden></button>
+    <output id="total">0</output>
+    <div id="acts"><span id="hint"></span><button id="type">Enter score</button><button id="undo">Undo</button></div>
+  </section>
+  <section id="players" aria-label="Scores"></section>
+</div>
+
+<dialog id="dlg">
+  <form id="setup" method="dialog">
+    <h2>New game</h2>
+    <fieldset><legend>Start from</legend><div class="row">
+      <label class="pick"><input type="radio" name="start" value="501" id="g501" checked><span>501</span></label>
+      <label class="pick"><input type="radio" name="start" value="301" id="g301"><span>301</span></label>
+    </div>
+    <div class="note">Double out: you must finish on a double or the bullseye.</div></fieldset>
+    <fieldset><legend>Legs</legend><div class="row" id="legrow">
+      <span>First to</span><button type="button" id="fewer" aria-label="Fewer legs">&minus;</button><input type="text" inputmode="numeric" maxlength="2" id="legs" aria-label="Legs needed to win"><button type="button" id="more" aria-label="More legs">+</button><span id="legword">legs</span>
+    </div></fieldset>
+    <fieldset><legend>Players (leave spare boxes empty)</legend>
+      <div class="row"><input type="text" id="n0" maxlength="14" aria-label="Player 1 name" placeholder="Player 1"><input type="text" id="n1" maxlength="14" aria-label="Player 2 name" placeholder="Player 2"></div>
+      <div class="row"><input type="text" id="n2" maxlength="14" aria-label="Player 3 name" placeholder="Player 3"><input type="text" id="n3" maxlength="14" aria-label="Player 4 name" placeholder="Player 4"></div>
+    </fieldset>
+    <fieldset id="who"><legend>Who throws first</legend><div class="row">
+      <label class="pick"><input type="radio" name="first" value="bull" id="fbull" checked><span>Closest to bull</span></label>
+      <label class="pick"><input type="radio" name="first" value="list" id="flist"><span>As listed</span></label>
+    </div>
+    <div class="note">Closest to bull: one dart each. The nearest goes first and the furthest goes last.</div></fieldset>
+    <fieldset id="calls"><legend>Caller says</legend><div class="row">
+      <label class="pick"><input type="radio" name="calls" value="each" checked><span>Every dart</span></label>
+      <label class="pick"><input type="radio" name="calls" value="total"><span>Total only</span></label>
+    </div>
+    <div class="note">Changes straight away. No need to start a new game.</div></fieldset>
+    <p id="tally"></p>
+    <p class="note" id="credit">Caller made with the Piper VCTK voice. Voice data: <a href="https://datashare.ed.ac.uk/handle/10283/3443">CSTR VCTK Corpus</a>, University of Edinburgh, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, altered.</p>
+    <div class="end"><button type="button" id="cancel">Cancel</button><button class="main" id="begin">Start new game</button></div>
+  </form>
+</dialog>
+
+<dialog id="score" aria-labelledby="scoreT">
+  <h2 id="scoreT">Enter score</h2>
+  <div class="row" id="whose"></div>
+  <div id="entry"><output id="typed"></output><span id="leaves" role="status"></span></div>
+  <div id="pad"></div>
+  <div class="end"><button id="scoreNo">Cancel</button><button class="main" id="scoreOk">Save score</button></div>
+</dialog>
+
+<dialog id="help">
+  <h2>Set up the camera</h2>
+  <ol>
+    <li>Fix the phone to a stand or shelf. It must not move while you play.</li>
+    <li>Put it to one side of the board, 60 to 100 cm away, at roughly a 30 to 45 degree angle. Straight on hides the points behind the flights.</li>
+    <li>Light the board evenly, and take all the darts out.</li>
+  </ol>
+  <p>The picture is only used on this phone. Nothing is recorded or sent.</p>
+  <div class="end"><button id="nocam">Not now</button><button class="main" id="cam">Open camera</button></div>
+</dialog>
+<script src="vision.js"></script>
+<script src="game.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
