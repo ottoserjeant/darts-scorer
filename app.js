@@ -253,17 +253,17 @@ function align(auto) {
 }
 // Searching runs in finder.js, off the main thread, or here if that cannot start.
 let helper, asked = 0; const waitingFor = new Map();
-function search(img, near) {
+function search(img, near, quick) {
   if (helper === undefined) try {
-    helper = new Worker('finder.js?v=3'); helper.onmessage = e => { waitingFor.get(e.data.id)?.(e.data.r); waitingFor.delete(e.data.id); };
+    helper = new Worker('finder.js?v=4'); helper.onmessage = e => { waitingFor.get(e.data.id)?.(e.data.r); waitingFor.delete(e.data.id); };
     helper.onerror = () => { helper = null; for (const f of waitingFor.values()) f(undefined); waitingFor.clear(); };
   } catch { helper = null; }
-  const here = () => new Promise(f => setTimeout(() => f(V.locate(img, near)), 30));
+  const here = () => new Promise(f => setTimeout(() => f(V.locate(img, near, quick)), 30));
   if (!helper) return here();
-  return new Promise(f => { waitingFor.set(++asked, f); helper.postMessage({ id: asked, img, near }); }).then(r => r === undefined ? here() : r);
+  return new Promise(f => { waitingFor.set(++asked, f); helper.postMessage({ id: asked, img, near, quick }); }).then(r => r === undefined ? here() : r);
 }
-async function look(near) { // one search of the whole picture, in camera pixels
-  const [w, h] = frame(), k = Math.min(1, 900 / Math.max(w, h)), r = await search(grab(0, 0, w, h, k), near && near.map(p => p.map(v => v * k)));
+async function look(near, quick) { // one search of the whole picture, in camera pixels
+  const [w, h] = frame(), k = Math.min(1, 900 / Math.max(w, h)), r = await search(grab(0, 0, w, h, k), near && near.map(p => p.map(v => v * k)), quick);
   return r && r.fit > .15 && frame()[0] === w ? r.pts.map(p => p.map(v => v / k)) : null;
 }
 const apart = (p, q) => Math.max(...p.map((a, i) => Math.hypot(a[0] - q[i][0], a[1] - q[i][1]))) / Math.hypot(p[0][0] - p[2][0], p[0][1] - p[2][1]); // as a share of the board
@@ -274,7 +274,7 @@ async function locate(auto) {
   message('Looking for the board. Get all of it in the picture.');
   while (live()) {
     if (document.hidden || video.readyState < 2) { await new Promise(f => setTimeout(f, 300)); continue; }
-    const p = await look(last); if (!live()) return;
+    const p = await look(last, tries % 2 === 0); if (!live()) return;
     if (!p) { same = 0; last = null; if (++tries > 3) message('Cannot see the board yet. Get all of it in the picture, or drag each dot to its wire: 20|1, 6|10, 3|19, 11|14.'); }
     else {
       same = last && apart(p, last) < .015 ? same + 1 : 0; last = pts = p; tries = 0;
@@ -326,8 +326,8 @@ function onEvent(ev) {
   if (ev.type === 'blocked') { if (ev.since > 1200) relock(); if (ev.since > 6000) { trouble = true; message('The view has changed. Has the phone moved?'); tools(); } return; }
   if (trouble) { trouble = false; tools(); }
   if (ev.type === 'unsure') message('Something changed but I could not read it. Tap where the dart landed.');
-  else if (ev.type === 'ready' || ev.type === 'clear') message(fitNote || 'Ready. Throw!');
-  else if (ev.type === 'takeout') { boardClear = true; if (waitClear) waitClear = false; else if (S.cur.length && (!S.bull || full())) advance(); tools(); message(fitNote || 'Ready. Throw!'); }
+  else if (ev.type === 'ready' || ev.type === 'clear') message('Ready. Throw! ' + fitNote);
+  else if (ev.type === 'takeout') { boardClear = true; if (waitClear) waitClear = false; else if (S.cur.length && (!S.bull || full())) advance(); tools(); message('Ready. Throw! ' + fitNote); }
   else if (ev.type === 'removed') {
     if (S.bull && !full()) det.removing = false; // someone took their own dart back: keep watching for the rest
     else { message('Taking darts out'); tools(); }
@@ -347,7 +347,7 @@ function tick(now) {
   if (mode === 'live' && now - lastPush > 130) {
     lastPush = now; const was = det.H, ev = det.push(grab(crop.x, crop.y, crop.w, crop.h, crop.k), now);
     if (det.H !== was) pts = V.MARKS.map(m => V.apply(det.H, ...m)).map(([x, y]) => [x / crop.k + crop.x, y / crop.k + crop.y]); // it recentred itself on the clear board
-    if (det?.still) { if (now - lastStill > 7000 && !ev) message(det.ref ? fitNote || 'Ready. Throw!' : 'Keep the board clear for a moment'); lastStill = now; }
+    if (det?.still) { if (now - lastStill > 7000 && !ev) message(det.ref ? 'Ready. Throw! ' + fitNote : 'Keep the board clear for a moment'); lastStill = now; }
     else if (now - lastStill > 7000) message('The picture keeps moving. Rest the phone on something solid.');
     if (ev && ev.type !== 'none') onEvent(ev);
   }

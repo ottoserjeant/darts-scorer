@@ -94,10 +94,18 @@
     return s;
   })();
 
+  // Dim, misty or coloured light: stretch each colour so the darkest things are black and the brightest are white.
+  function levels(img) {
+    const { width: w, height: h, data: d } = img, H = [0, 1, 2].map(() => new Uint32Array(256)); let n = 0;
+    for (let y = 2; y < h; y += 5) for (let x = 2; x < w; x += 5) { const p = (y * w + x) * 4; for (let c = 0; c < 3; c++) H[c][d[p + c]]++; n++; }
+    const at = (a, q) => { let s = 0, i = 0; while (i < 255 && (s += a[i]) < q * n) i++; return i; }, lo = H.map(a => at(a, .02)), hi = H.map(a => at(a, .98));
+    const wide = Math.max(...hi.map((v, c) => v - lo[c]));
+    return H.map((_, c) => { const g = 235 / Math.max(35, hi[c] - lo[c], .55 * wide); return Float32Array.from({ length: 256 }, (_, v) => Math.max(0, Math.min(255, (v - lo[c]) * g + 12))); });
+  }
   function features(img) {
-    const { width: w, height: h, data: d } = img, rg = new Float32Array(w * h), lum = new Float32Array(w * h);
+    const { width: w, height: h, data: d } = img, rg = new Float32Array(w * h), lum = new Float32Array(w * h), [R0, G0, B0] = levels(img);
     for (let i = 0, p = 0; i < w * h; i++, p += 4) {
-      const r = d[p], g = d[p + 1], b = d[p + 2];
+      const r = R0[d[p]], g = G0[d[p + 1]], b = B0[d[p + 2]];
       rg[i] = (r - g) / Math.max(r + g + b, 70);
       lum[i] = (r + g + b) / 765;
     }
@@ -108,11 +116,11 @@
     const both = a => run(run(a, f.w, f.h, 1, f.w), f.h, f.w, f.w, 1);
     return { w: f.w, h: f.h, rg: both(f.rg), lum: both(f.lum) };
   }
-  function boardFit(f, pts, bedW = .5) {
+  function boardFit(f, pts, bedW = .5, S = SAMPLES) {
     const H = homography(MARKS, pts);
     if (!H) return -1;
     let ring = 0, off = 0, bed = 0, nr = 0, no = 0, nb = 0;
-    for (const [x, y, kind, sign] of SAMPLES) {
+    for (const [x, y, kind, sign] of S) {
       const W = H[6] * x + H[7] * y + H[8];
       const X = (H[0] * x + H[1] * y + H[2]) / W, Y = (H[3] * x + H[4] * y + H[5]) / W, u = Math.floor(X), v = Math.floor(Y);
       if (!(u >= 0 && v >= 0 && u < f.w - 1 && v < f.h - 1)) { if (kind === 0) nr++; continue; }
@@ -151,17 +159,39 @@
     for (const k of [.04, .015, .006, .002]) { const r = maximise(fn, best.p, size * k); if (r.s > best.s) best = r; }
     return { pts: unpack(best.p), fit: best.s };
   }
+  // Only a dartboard has bits of red and bits of green side by side all the way round: keep coloured spots with the other
+  // colour close by. That leaves out walls, cabinets and clothes, whatever their colour.
+  function mixed(img, f) {
+    const { w, h } = f, z = Math.max(1, Math.round(Math.min(w, h) / 450)), soft = blur(f, z), A = new Float32Array(w * h), B = new Float32Array(w * h), out = []; // smoothed first: grain is red and green side by side too
+    for (let i = 0; i < w * h; i++) if (soft.rg[i] > .11) A[i] = 1; else if (soft.rg[i] < -.045) B[i] = 1;
+    for (const k of [.012, .025, .05]) {
+      const R0 = Math.max(4, Math.round(k * Math.min(w, h))), q = blur({ w, h, rg: A, lum: B }, R0), c = 4, cw = Math.floor(w / c), ch = Math.floor(h / c), on = new Uint8Array(cw * ch), id = new Uint8Array(cw * ch), found = [];
+      for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { const i = (y * c + 2) * w + x * c + 2; on[y * cw + x] = Math.min(q.rg[i], q.lum[i]) > .05 ? 1 : 0; }
+      const reach = Math.max(2, Math.round(R0 / c)); // join up what is close, then try the biggest groups
+      for (let s = 0; s < on.length; s++) if (on[s] && !id[s]) {
+        const st = [s], got = []; id[s] = 1;
+        while (st.length) { const p = st.pop(), px = p % cw, py = p / cw | 0; got.push(p); for (let v = -reach; v <= reach; v++) for (let u = -reach; u <= reach; u++) { const x = px + u, y = py + v, t = y * cw + x; if (x >= 0 && y >= 0 && x < cw && y < ch && on[t] && !id[t]) { id[t] = 1; st.push(t); } } }
+        if (got.length > 30) found.push(got);
+      }
+      for (const got of found.sort((a, b) => b.length - a.length).slice(0, 2)) {
+        const a = []; for (const p of got) for (let v = 0; v < c; v += 2) for (let u = 0; u < c; u += 2) { const x = (p % cw) * c + u, y = (p / cw | 0) * c + v, i = y * w + x; if (A[i] + B[i]) a.push([x, y]); }
+        out.push(a);
+      }
+    }
+    return out;
+  }
   // Find the board from its red and green rings. Assumes the 20 is roughly at the top.
-  function findBoard(img) {
+  function findBoard(img, quick) { // quick: skip the thorough look round, which takes a few times longer
     const f = features(img), px = [], green = [];
     for (let y = 0; y < f.h; y += 2) for (let x = 0; x < f.w; x += 2) {
       const v = f.rg[y * f.w + x];
       if (v > .28 || v < -.1) px.push([x, y]); if (v < -.09) green.push([x, y]);
     }
-    if (px.length < 60) return null;
     let best = null, count = 0;
-    const starts = [];
-    for (const all of [px, green]) { // green alone copes with a red surround or wall
+    const starts = [], sets = [px, green, ...mixed(img, f)].filter(a => a.length >= 60); // green alone copes with a red surround or wall
+    if (!sets.length) return null;
+    const begin = a => { const z = Math.sqrt(Math.abs(a.M[0] * a.M[3] - a.M[1] * a.M[2])); if (z > .03 * Math.max(f.w, f.h) && !starts.some(b => Math.hypot(a.mx - b.mx, a.my - b.my) < .05 * z && a.M.every((v, i) => Math.abs(v - b.M[i]) < .05 * z))) starts.push(a); };
+    for (const all of sets) {
       let use = all;
       for (let it = 0; it < 14; it++) {
         const n = use.length; if (n < 60) break;
@@ -170,37 +200,48 @@
         for (const [x, y] of use) { a += (x - mx) ** 2; b += (x - mx) * (y - my); c += (y - my) ** 2; } a /= n; b /= n; c /= n;
         const q = Math.sqrt(Math.max(1e-6, a * c - b * b)), t = Math.sqrt(a + c + 2 * q); // sqrt of the covariance
         const M = [(a + q) / t, b / t, b / t, (c + q) / t], det = a * c - b * b;
-        if (it % 3 === 2 || it === 0) starts.push({ mx, my, M });
+        if (it % 3 === 2 || it === 0) begin({ mx, my, M });
         const next = all.filter(([x, y]) => { const u = x - mx, v = y - my; return (c * u * u - 2 * b * u * v + a * v * v) / det < 3.6; });
-        if (next.length === use.length) { starts.push({ mx, my, M }); break; }
+        if (next.length === use.length) { begin({ mx, my, M }); break; }
         use = next;
       }
       count = Math.max(count, use.length);
     }
-    const soft = blur(f, Math.max(2, Math.round(Math.min(f.w, f.h) / 130))), cand = [];
-    for (const { mx, my, M } of starts) {
+    const soft = blur(f, Math.max(2, Math.round(Math.min(f.w, f.h) / 130)));
+    const layouts = ({ mx, my, M }, vs, ks, each) => {
       // The rings look squashed along the axis the camera is tilted about. Perspective (v) acts along
       // that axis too, swelling the near side, so predict that swelling and take it back out.
       const th = .5 * Math.atan2(2 * M[1], M[0] - M[3]) + Math.PI / 2, ex = Math.cos(th), ey = Math.sin(th);
-      for (let v = -.3; v < .31; v += .06) {
+      for (const v of vs) {
         const warp = (x, y) => { const e = x * ex + y * ey, o = y * ex - x * ey, z = 1 + v * e / R.d1; return [e / z, o / z, 1 / z ** 3]; };
         let n = 0, me = 0, ee = 0, oo = 0;
         for (const [r, w] of [[103, 5177], [166, 8344]]) for (let d = 0; d < 360; d += 10) { const [e, o, J] = warp(...polar(r, d)); n += w * J; me += w * J * e; ee += w * J * e * e; oo += w * J * o * o; }
         me /= n; const se = Math.sqrt(ee / n - me * me), so = Math.sqrt(oo / n);
-        for (const k of [.92, 1, 1.08]) for (let rot = -16; rot <= 16; rot += 4) {
-          const pts = [9, 99, 189, 279].map(d => {
-            const [e0, o0] = warp(...polar(R.d1, d + rot)), e = (e0 - me) / se * k, o = o0 / so * k, x = e * ex - o * ey, y = e * ey + o * ex;
-            return [mx + M[0] * x + M[1] * y, my + M[2] * x + M[3] * y];
-          });
-          cand.push({ pts, s: boardFit(soft, pts, 1.5) });
-        }
+        for (const k of ks) for (let rot = -16; rot <= 16; rot += 4) each([9, 99, 189, 279].map(d => {
+          const [e0, o0] = warp(...polar(R.d1, d + rot)), e = (e0 - me) / se * k, o = o0 / so * k, x = e * ex - o * ey, y = e * ey + o * ex;
+          return [mx + M[0] * x + M[1] * y, my + M[2] * x + M[3] * y];
+        }), v);
       }
+    };
+    const across = p => Math.hypot(p[0][0] - p[2][0], p[0][1] - p[2][1]);
+    const polish = (cand, many) => { // from the best few guesses, slide into place
+      cand.sort((p, q) => q.s - p.s);
+      const size = Math.sqrt(count) * 2, near = (p, q) => p.pts.every((a, i) => Math.hypot(a[0] - q.pts[i][0], a[1] - q.pts[i][1]) < size * .06), tries = [];
+      for (const c of cand) { if (tries.length === many) break; if (!tries.some(t => near(t, c))) tries.push(c); }
+      const rough = tries.map(c => { const d = across(c.pts); const q = maximise(v => boardFit(soft, unpack(v), 1.5), pack(c.pts), d * .04); return maximise(v => boardFit(soft, unpack(v), 1), q.p, d * .02); }).sort((a, b) => b.s - a.s);
+      for (const c of rough.slice(0, 2)) { const r = refineBoard(img, unpack(c.p)); if (!best || r.fit > best.fit) best = r; }
+    };
+    const cand = [], V1 = [-.3, -.24, -.18, -.12, -.06, 0, .06, .12, .18, .24, .3];
+    starts.forEach(st => { st.s = -9; layouts(st, V1, [.92, 1, 1.08], (pts, v) => { const s = boardFit(soft, pts, 1.5); cand.push({ pts, s }); if (s > st.s) { st.s = s; st.v = v; } }); });
+    polish(cand, 8);
+    if (!quick && (!best || best.fit < .18)) { // lettering or clothes have dragged every guess to one side: look all round the likely ones
+      const few = SAMPLES.filter((_, i) => i % 4 === 0), more = [];
+      for (const st of starts.sort((a, b) => b.s - a.s).slice(0, 5)) {
+        const z = Math.sqrt(Math.abs(st.M[0] * st.M[3] - st.M[1] * st.M[2]));
+        for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) layouts({ ...st, mx: st.mx + a * .14 * z, my: st.my + b * .14 * z }, [-.12, 0, .12], [.88, .98, 1.08], pts => more.push({ pts, s: boardFit(soft, pts, 1.5, few) }));
+      }
+      more.sort((p, q) => q.s - p.s); polish(more.slice(0, 400).map(c => ({ pts: c.pts, s: boardFit(soft, c.pts, 1.5) })), 8);
     }
-    cand.sort((p, q) => q.s - p.s);
-    const size = Math.sqrt(count) * 2, near = (p, q) => p.pts.every((a, i) => Math.hypot(a[0] - q.pts[i][0], a[1] - q.pts[i][1]) < size * .06), tries = [];
-    for (const c of cand) { if (tries.length === 8) break; if (!tries.some(t => near(t, c))) tries.push(c); }
-    const rough = tries.map(c => { const d = Math.hypot(c.pts[0][0] - c.pts[2][0], c.pts[0][1] - c.pts[2][1]); let q = maximise(v => boardFit(soft, unpack(v), 1.5), pack(c.pts), d * .04); q = maximise(v => boardFit(soft, unpack(v), 1), q.p, d * .02); return q; }).sort((a, b) => b.s - a.s);
-    for (const c of rough.slice(0, 2)) { const r = refineBoard(img, unpack(c.p)); if (!best || r.fit > best.fit) best = r; }
     return best && { ...best, pts: upright(best.pts, f.w, f.h) };
   }
   // The colours repeat every two segments, so a found board can be turned by a step or more. A wall is upright and so,
@@ -215,11 +256,11 @@
   }
 
   // Best of: where it was last time (near, four points), and a fresh search.
-  function locate(img, near) {
+  function locate(img, near, quick) {
     let r = near ? refineBoard(img, near) : null;
     if (r && r.fit < .15) r = null;
     if (r && r.fit > .3) return r;
-    const f = findBoard(img); return f && (!r || f.fit > r.fit + .02) ? f : r;
+    const f = findBoard(img, quick); return f && (!r || f.fit > r.fit + .02) ? f : r;
   }
 
   // Settings for finding the steel point, tuned on simulated darts (mm where it matters).
