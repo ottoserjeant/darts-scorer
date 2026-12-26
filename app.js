@@ -105,7 +105,7 @@ function schedule(ms) {
   clearTimeout(timer);
   if (sel < 0 && !$('score').open && S.cur.length && full() && !waiting()) timer = setTimeout(advance, ms || (S.bull || state().turn.won ? 6000 : 3000));
 }
-function dartsOut() { det.reset(); boardClear = true; waitClear = false; if (S.cur.length && (!S.bull || full())) advance(); else render(); }
+function dartsOut() { det.rebase(0); boardClear = true; waitClear = false; if (S.cur.length && (!S.bull || full())) advance(); else render(); }
 $('undo').onclick = () => {
   const p = past.pop(); if (!p) return;
   const n = S.turns.length, b = JSON.stringify(S.bull); [S.turns, S.cur, S.bull, S.cfg.players] = JSON.parse(p);
@@ -205,7 +205,7 @@ function tools() {
   if (sel >= 0) T.push(['Miss', () => setDart({ n: 0, m: 0 })], ['Remove dart', () => { snapshot(); if (S.cur[sel].auto) S.tally.fixed++; S.cur.splice(sel, 1); sel = -1; resync(); save(); if (mode === 'live') setShow('camera'); render(); }]);
   else if (!S.bull && state().winner >= 0 && mode !== 'align') { T.push(['New game', openGame, 1]); if (waitClear || waiting()) T.push(['Darts are out', dartsOut]); }
   else if (mode === 'off') T.push(['Use camera', openHelp, 1], ['Miss', () => setDart({ n: 0, m: 0 })]);
-  else if (mode === 'align') T.push(['Find board', () => locate()], ['Turn', turnBoard], ['Start scoring', goLive, 1]);
+  else if (mode === 'align') T.push(['Find board', () => locate(false)], ['Turn', turnBoard], ['Start scoring', goLive, 1]);
   else {
     if (waitClear || (waiting() && S.cur.length && (full() || det.removing))) T.push(['Darts are out', dartsOut]);
     else T.push(['Miss', () => setDart({ n: 0, m: 0 })]);
@@ -229,7 +229,7 @@ $('cam').onclick = async () => {
     video.srcObject = stream; await video.play();
     stream.getVideoTracks()[0].onended = stop;
     try { await navigator.wakeLock?.request('screen'); } catch {}
-    align(); setTimeout(() => locate(true), 900);
+    align(true);
   } catch (e) {
     stop();
     message(e.name === 'NotFoundError' ? 'No camera found on this device' : 'The camera is not available here. Open this page in Safari or Chrome and allow the camera, then try again.');
@@ -245,31 +245,61 @@ function grab(x, y, w, h, k) {
   gx.drawImage(video, x, y, w, h, 0, 0, W, H);
   return gx.getImageData(0, 0, W, H);
 }
-function align() {
+function align(auto) {
   mode = 'align'; det = null; trouble = false; sel = -1; setShow('camera');
   const [w, h] = frame(), r = Math.min(w, h) * .33 / 170;
   pts = S.pts && S.pts.w === w && S.pts.h === h ? S.pts.p.map(q => [...q]) : V.MARKS.map(([x, y]) => [w / 2 + x * r, h / 2 + y * r]);
-  message('Drag the dots until the lines sit on the wires'); render();
+  render(); locate(auto === true);
 }
-function locate(first) {
-  if (mode !== 'align' || busy) return;
-  busy = true; tools(); message('Looking for the board');
-  setTimeout(() => {
-    const [w, h] = frame(), k = Math.min(1, 900 / Math.max(w, h)), img = grab(0, 0, w, h, k);
-    let r = null;
-    if (!first) { const q = V.refineBoard(img, pts.map(p => p.map(v => v * k))); if (q.fit > .15) r = q; }
-    const f = V.findBoard(img); if (f && (!r || f.fit > r.fit + .02)) r = f;
-    busy = false;
-    if (mode !== 'align') return tools();
-    if (r && r.fit > .15) { pts = r.pts.map(p => p.map(v => v / k)); message('Found it. Check the 20 is at the top and the lines sit on the wires.'); }
-    else message('Could not find the board. Drag each dot to its wire: 20|1, 6|10, 3|19, 11|14.');
-    tools();
-  }, 30);
+// Searching runs in finder.js, off the main thread, or here if that cannot start.
+let helper, asked = 0; const waitingFor = new Map();
+function search(img, near) {
+  if (helper === undefined) try {
+    helper = new Worker('finder.js'); helper.onmessage = e => { waitingFor.get(e.data.id)?.(e.data.r); waitingFor.delete(e.data.id); };
+    helper.onerror = () => { helper = null; for (const f of waitingFor.values()) f(undefined); waitingFor.clear(); };
+  } catch { helper = null; }
+  const here = () => new Promise(f => setTimeout(() => f(V.locate(img, near)), 30));
+  if (!helper) return here();
+  return new Promise(f => { waitingFor.set(++asked, f); helper.postMessage({ id: asked, img, near }); }).then(r => r === undefined ? here() : r);
 }
-function turnBoard() { // the colours repeat every two segments, so the finder can be one step round
+async function look(near) { // one search of the whole picture, in camera pixels
+  const [w, h] = frame(), k = Math.min(1, 900 / Math.max(w, h)), r = await search(grab(0, 0, w, h, k), near && near.map(p => p.map(v => v * k)));
+  return r && r.fit > .15 && frame()[0] === w ? r.pts.map(p => p.map(v => v / k)) : null;
+}
+const apart = (p, q) => Math.max(...p.map((a, i) => Math.hypot(a[0] - q[i][0], a[1] - q[i][1]))) / Math.hypot(p[0][0] - p[2][0], p[0][1] - p[2][1]); // as a share of the board
+// Keep looking while the phone is being put in place. `auto`: start scoring once the board has stayed put for three looks.
+let hunt = 0;
+async function locate(auto) {
+  const mine = ++hunt, live = () => mode === 'align' && hunt === mine; let same = 0, last = null, tries = 0;
+  message('Looking for the board. Get all of it in the picture.');
+  while (live()) {
+    if (document.hidden || video.readyState < 2) { await new Promise(f => setTimeout(f, 300)); continue; }
+    const p = await look(last); if (!live()) return;
+    if (!p) { same = 0; last = null; if (++tries > 3) message('Cannot see the board yet. Get all of it in the picture, or drag each dot to its wire: 20|1, 6|10, 3|19, 11|14.'); }
+    else {
+      same = last && apart(p, last) < .015 ? same + 1 : 0; last = pts = p; tries = 0;
+      const whole = [0, 45, 90, 135, 180, 225, 270, 315].every(a => { const [x, y] = V.apply(V.homography(V.MARKS, p), ...V.polar(170, a)), [w, h] = frame(); return x > 0 && y > 0 && x < w && y < h; });
+      if (!whole) { same = 0; message('Part of the board is out of the picture'); }
+      else if (!auto) { message('Found it. Check the 20 is at the top, then tap Start scoring.'); if (same) return; }
+      else if (same >= 2) return goLive();
+      else message(same ? 'Found it. Hold still.' : 'Found the board');
+    }
+    await new Promise(f => setTimeout(f, 350));
+  }
+}
+// In play the view has changed for a while: if the phone was knocked, line up again without losing the turn.
+let relocking = false;
+async function relock() {
+  if (relocking) return; relocking = true;
+  try {
+    const was = det, p = await look(null);
+    if (mode === 'live' && det === was && p && apart(p, pts) > .006) { pts = p; goLive(true); }
+  } finally { relocking = false; }
+}
+function turnBoard() { hunt++; // the colours repeat every two segments, so the finder can be one step round
   const H = V.homography(V.MARKS, pts); pts = [9, 99, 189, 279].map(a => V.apply(H, ...V.polar(170, a + 36)));
 }
-function goLive() {
+function goLive(moved) {
   const [w, h] = frame(), H = V.homography(V.MARKS, pts);
   if (!H) return;
   const P = V.pose(H, { f: .8 * Math.max(w, h), cx: w / 2, cy: h / 2 }), b = [Infinity, Infinity, -Infinity, -Infinity];
@@ -279,17 +309,20 @@ function goLive() {
   const k = Math.min(1, 900 / Math.max(W, Hh));
   crop = { x, y, w: W, h: Hh, k };
   const M = [k, 0, -x * k, 0, k, -y * k, 0, 0, 1], HC = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => M[r * 3] * H[c] + M[r * 3 + 1] * H[3 + c] + M[r * 3 + 2] * H[6 + c]));
+  const old = det; hunt++;
   det = new V.Detector(HC, { f: .8 * Math.max(w, h) * k, cx: (w / 2 - x) * k, cy: (h / 2 - y) * k }, Math.round(W * k), Math.round(Hh * k));
-  waitClear = reopened = false; boardClear = true; trouble = false;
+  trouble = false; lastStill = performance.now();
+  if (moved === true && old) det.adopt(old, boardClear ? 0 : onBoard()); else { waitClear = reopened = false; boardClear = true; }
   S.pts = { w, h, p: pts }; save(); mode = 'live'; setShow('camera');
-  fitNote = det.ppm < .9 ? 'Move the phone closer for better accuracy. ' : det.pose.tilt < 14 ? 'Too straight on: move the phone to one side. ' : det.pose.tilt > 58 ? 'Very steep angle: move the phone round a little. ' : '';
-  message(fitNote + 'Keep the board clear for a moment'); render();
+  fitNote = det.ppm < .9 ? 'Move the phone closer for better accuracy. ' : det.pose.tilt < 14 ? 'Too straight on: move the phone to one side. ' : det.pose.tilt > 47 ? 'Steep angle, so flights may hide some points. Move the phone nearer to board height. ' : '';
+  message(moved === true ? 'The phone moved. Found the board again.' : fitNote + 'Keep the board clear for a moment'); render();
 }
 
 function onEvent(ev) {
-  if (ev.type === 'blocked') { if (ev.since > 5000) { trouble = true; message('The view has changed. Has the phone moved?'); tools(); } return; }
+  if (ev.type === 'blocked') { if (ev.since > 1200) relock(); if (ev.since > 6000) { trouble = true; message('The view has changed. Has the phone moved?'); tools(); } return; }
   if (trouble) { trouble = false; tools(); }
-  if (ev.type === 'ready' || ev.type === 'clear') message(fitNote || 'Ready. Throw!');
+  if (ev.type === 'unsure') message('Something changed but I could not read it. Tap where the dart landed.');
+  else if (ev.type === 'ready' || ev.type === 'clear') message(fitNote || 'Ready. Throw!');
   else if (ev.type === 'takeout') { boardClear = true; if (waitClear) waitClear = false; else if (S.cur.length && (!S.bull || full())) advance(); tools(); message(fitNote || 'Ready. Throw!'); }
   else if (ev.type === 'removed') {
     if (S.bull && !full()) det.removing = false; // someone took their own dart back: keep watching for the rest
@@ -302,12 +335,14 @@ function onEvent(ev) {
     if (addDart(d)) { S.tally.read++; save(); message(''); }
   }
 }
-let lastPush = 0;
+let lastPush = 0, lastStill = 0;
 function tick(now) {
   requestAnimationFrame(tick);
   if (mode === 'off' || video.readyState < 2) return;
   if (mode === 'live' && now - lastPush > 130) {
     lastPush = now; const ev = det.push(grab(crop.x, crop.y, crop.w, crop.h, crop.k), now);
+    if (det?.still) { if (now - lastStill > 7000 && !ev) message(det.ref ? fitNote || 'Ready. Throw!' : 'Keep the board clear for a moment'); lastStill = now; }
+    else if (now - lastStill > 7000) message('The picture keeps moving. Rest the phone on something solid.');
     if (ev && ev.type !== 'none') onEvent(ev);
   }
   if (!view.hidden) draw();
@@ -347,13 +382,14 @@ const pos = e => { const b = view.getBoundingClientRect(), d = T.dpr || 1; retur
 view.onpointerdown = e => {
   const p = pos(e);
   if (mode === 'live') { const q = V.apply(V.invert(V.homography(V.MARKS, pts)), ...p); if (Math.hypot(...q) < 226) setDart({ ...V.scoreAt(...q), x: q[0], y: q[1] }); return; }
+  hunt++;
   let i = -1, best = 48 * (T.dpr || 1) / T.s;
   pts.forEach((q, k) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l < best) { best = l; i = k; } });
   if (i >= 0 && !busy) { drag = { i, dx: pts[i][0] - p[0], dy: pts[i][1] - p[1] }; view.setPointerCapture(e.pointerId); }
 };
 view.onpointermove = e => { if (!drag) return; const p = pos(e), [w, h] = frame(); pts[drag.i] = [Math.max(0, Math.min(w, p[0] + drag.dx)), Math.max(0, Math.min(h, p[1] + drag.dy))]; };
 view.onpointerup = view.onpointercancel = () => { drag = null; };
-video.addEventListener('resize', () => { if (mode !== 'off') { align(); locate(true); } }); // phone was rotated
+video.addEventListener('resize', () => { if (mode !== 'off') align(true); }); // phone was rotated
 
 // ---------- typing a score in ----------
 // A visit is typed as one total, for when the camera got it wrong. `pick` is that visit's place in the match, so it

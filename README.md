@@ -15,15 +15,16 @@ The camera picture stays on the phone. Nothing is recorded or sent.
 
 ## Setting up the camera
 
-1. Fix the phone to a stand or shelf, 60 to 100 cm from the board and off to one side, at roughly a 30 to 45 degree angle.
+1. Fix the phone to a stand or shelf, 60 to 100 cm from the board and off to one side, at roughly a 30 degree angle and close to the height of the board. From far below, the flights hide the points.
 2. Light the board evenly and take the darts out.
-3. Check that the lines sit on the wires with 20 at the top, then tap **Start scoring**.
+3. Get the whole board in the picture. The app finds it, starts by itself and says **Ready. Throw!** If the phone gets knocked, it finds the board again.
 
 ## How it is made
 
 Plain HTML and JavaScript with no build step.
 
 - `vision.js` finds the board, spots darts and works out where each point landed
+- `finder.js` runs the board search in the background
 - `game.js` holds the rules, legs, checkouts and averages
 - `app.js` and `index.html` are the screen
 - `voice.mp3` and `voice.json` are the caller's clips, joined from `voice/` by `tools/pack_voice.py`
@@ -32,8 +33,10 @@ Plain HTML and JavaScript with no build step.
 
     node --test test/game.test.js     # rules
     node test/accuracy.js 10          # detector on simulated darts, from 7 viewpoints
+    node test/stress.js 4             # flicker, grain, wobble, focus and brightness shifts
     node test/tap.js out              # scoring by hand (needs playwright)
     node test/browser.js out          # whole app with a simulated camera film (needs playwright)
+    node test/knock.js out            # low phone, knocked mid-turn (needs playwright)
 
 The simulated darts are drawn by `test/render.js`. They are not a substitute for real throws.
 

@@ -74,7 +74,7 @@
     };
     const tl = Math.hypot(...t);
     const cos = Math.abs(n[0] * t[0] + n[1] * t[1] + n[2] * t[2]) / tl;
-    return { project, tilt: Math.acos(Math.min(1, cos)) * 180 / Math.PI };
+    return { project, down: b, tilt: Math.acos(Math.min(1, cos)) * 180 / Math.PI };
   }
 
   // ---------- finding the board ----------
@@ -153,25 +153,29 @@
   }
   // Find the board from its red and green rings. Assumes the 20 is roughly at the top.
   function findBoard(img) {
-    const f = features(img), px = [];
+    const f = features(img), px = [], green = [];
     for (let y = 0; y < f.h; y += 2) for (let x = 0; x < f.w; x += 2) {
       const v = f.rg[y * f.w + x];
-      if (v > .28 || v < -.1) px.push([x, y]);
+      if (v > .28 || v < -.1) px.push([x, y]); if (v < -.09) green.push([x, y]);
     }
     if (px.length < 60) return null;
-    let use = px, best = null;
+    let best = null, count = 0;
     const starts = [];
-    for (let it = 0; it < 12; it++) {
-      const n = use.length; if (n < 60) break;
-      let mx = 0, my = 0, a = 0, b = 0, c = 0;
-      for (const [x, y] of use) { mx += x; my += y; } mx /= n; my /= n;
-      for (const [x, y] of use) { a += (x - mx) ** 2; b += (x - mx) * (y - my); c += (y - my) ** 2; } a /= n; b /= n; c /= n;
-      const q = Math.sqrt(Math.max(1e-6, a * c - b * b)), t = Math.sqrt(a + c + 2 * q); // sqrt of the covariance
-      const M = [(a + q) / t, b / t, b / t, (c + q) / t], det = a * c - b * b;
-      if (it % 3 === 2 || it === 0) starts.push({ mx, my, M });
-      const next = px.filter(([x, y]) => { const u = x - mx, v = y - my; return (c * u * u - 2 * b * u * v + a * v * v) / det < 3.6; });
-      if (next.length === use.length) { starts.push({ mx, my, M }); break; }
-      use = next;
+    for (const all of [px, green]) { // green alone copes with a red surround or wall
+      let use = all;
+      for (let it = 0; it < 14; it++) {
+        const n = use.length; if (n < 60) break;
+        let mx = 0, my = 0, a = 0, b = 0, c = 0;
+        for (const [x, y] of use) { mx += x; my += y; } mx /= n; my /= n;
+        for (const [x, y] of use) { a += (x - mx) ** 2; b += (x - mx) * (y - my); c += (y - my) ** 2; } a /= n; b /= n; c /= n;
+        const q = Math.sqrt(Math.max(1e-6, a * c - b * b)), t = Math.sqrt(a + c + 2 * q); // sqrt of the covariance
+        const M = [(a + q) / t, b / t, b / t, (c + q) / t], det = a * c - b * b;
+        if (it % 3 === 2 || it === 0) starts.push({ mx, my, M });
+        const next = all.filter(([x, y]) => { const u = x - mx, v = y - my; return (c * u * u - 2 * b * u * v + a * v * v) / det < 3.6; });
+        if (next.length === use.length) { starts.push({ mx, my, M }); break; }
+        use = next;
+      }
+      count = Math.max(count, use.length);
     }
     const soft = blur(f, Math.max(2, Math.round(Math.min(f.w, f.h) / 130))), cand = [];
     for (const { mx, my, M } of starts) {
@@ -193,11 +197,29 @@
       }
     }
     cand.sort((p, q) => q.s - p.s);
-    const size = Math.sqrt(use.length) * 2, near = (p, q) => p.pts.every((a, i) => Math.hypot(a[0] - q.pts[i][0], a[1] - q.pts[i][1]) < size * .06), tries = [];
-    for (const c of cand) { if (tries.length === 6) break; if (!tries.some(t => near(t, c))) tries.push(c); }
+    const size = Math.sqrt(count) * 2, near = (p, q) => p.pts.every((a, i) => Math.hypot(a[0] - q.pts[i][0], a[1] - q.pts[i][1]) < size * .06), tries = [];
+    for (const c of cand) { if (tries.length === 8) break; if (!tries.some(t => near(t, c))) tries.push(c); }
     const rough = tries.map(c => { const d = Math.hypot(c.pts[0][0] - c.pts[2][0], c.pts[0][1] - c.pts[2][1]); let q = maximise(v => boardFit(soft, unpack(v), 1.5), pack(c.pts), d * .04); q = maximise(v => boardFit(soft, unpack(v), 1), q.p, d * .02); return q; }).sort((a, b) => b.s - a.s);
     for (const c of rough.slice(0, 2)) { const r = refineBoard(img, unpack(c.p)); if (!best || r.fit > best.fit) best = r; }
-    return best;
+    return best && { ...best, pts: upright(best.pts, f.w, f.h) };
+  }
+  // The colours repeat every two segments, so a found board can be turned by a step or more. A wall is upright and so,
+  // more or less, is the phone: choose the turn whose "down" is straight down for the camera, not just in the picture.
+  function upright(pts, w, h) {
+    const H = homography(MARKS, pts); let best = null;
+    for (let k = -4; k < 5; k++) {
+      const q = [9, 99, 189, 279].map(a => apply(H, ...polar(R.d1, a + 36 * k))), P = pose(homography(MARKS, q), { f: .8 * Math.max(w, h), cx: w / 2, cy: h / 2 });
+      const s = P.down[1] > 0 ? Math.abs(P.down[0]) : 9; if (!best || s < best.s - 1e-9) best = { q, s };
+    }
+    return best.q;
+  }
+
+  // Best of: where it was last time (near, four points), and a fresh search.
+  function locate(img, near) {
+    let r = near ? refineBoard(img, near) : null;
+    if (r && r.fit < .15) r = null;
+    if (r && r.fit > .3) return r;
+    const f = findBoard(img); return f && (!r || f.fit > r.fit + .02) ? f : r;
   }
 
   // ---------- dart detection ----------
@@ -205,7 +227,7 @@
   // still picture, and reports {type:'dart'|'takeout'|'blocked'|'clear'}.
   class Detector {
     constructor(H, cam, w, h) {
-      Object.assign(this, { H, w, h, inv: invert(H), pose: pose(H, cam) });
+      Object.assign(this, { H, w, h, cam, inv: invert(H), pose: pose(H, cam) });
       const o = apply(H, 0, 0), e = apply(H, 100, 0), g = apply(H, 0, 100);
       this.ppm = Math.sqrt(Math.abs((e[0] - o[0]) * (g[1] - o[1]) - (e[1] - o[1]) * (g[0] - o[0]))) / 100;
       this.sw = w >> 2; this.sh = h >> 2;
@@ -214,9 +236,19 @@
       for (let y = 0; y < this.sh; y++) for (let x = 0; x < this.sw; x++) if (this.region[(y * 4 + 2) * w + x * 4 + 2]) this.cells.push(y * this.sw + x);
       this.reset();
     }
-    reset() { this.ref = this.empty = this.prev = this.refS = null; this.last = []; this.still = 0; this.count = 0; this.removing = false; this.blockedAt = 0; this.wait = 0; this.blocked = false; }
+    reset() { this.known = false; this.ref = this.empty = this.base = this.before = null; this.warp = new Float64Array(6); this.hist = []; this.still = 0; this.count = 0; this.removing = false; this.blockedAt = 0; this.wait = 0; this.lostAt = 0; this.blocked = false; }
     // Accept whatever is on the board now as known (after a manual correction).
-    rebase(count) { this.count = count; this.removing = false; this.ref = this.refS = null; this.still = 0; }
+    rebase(count) { this.count = count; this.removing = false; this.ref = this.before = null; if (!count) this.empty = null; this.hist = []; this.still = 0; }
+    // The phone was moved while darts were in: redraw the old picture of the empty board from the new place.
+    adopt(old, count) {
+      this.count = count; if (!old.empty || !count) return;
+      const { w, h } = this, { w: ow, h: oh, empty: e } = old, G = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => [0, 1, 2].reduce((t, k) => t + old.H[r * 3 + k] * this.inv[k * 3 + c], 0))), o = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const [X, Y] = apply(G, x, y), i = Math.max(0, Math.min(ow - 1, Math.round(X))), j = Math.max(0, Math.min(oh - 1, Math.round(Y))), p = (y * w + x) * 4, q = (j * ow + i) * 4;
+        o[p] = e[q]; o[p + 1] = e[q + 1]; o[p + 2] = e[q + 2];
+      }
+      this.empty = o;
+    }
     // The part of the picture where a dart in the board can appear.
     makeRegion() {
       const P = [];
@@ -240,38 +272,113 @@
       }
       return o;
     }
-    changed(a, b, T) {
-      const r = []; for (let i = 0; i < this.cells.length; i += 7) { const c = this.cells[i]; if (b[c] > 25 && b[c] < 235) r.push(a[c] / b[c]); }
-      const g = r.length > 20 ? r.sort((x, y) => x - y)[r.length >> 1] : 1;
-      let n = 0; for (const c of this.cells) if (Math.abs(a[c] - g * b[c]) > T) n++;
-      return n / this.cells.length;
+    // Real phones shake a little, hunt for focus and brightness, and film lamps that flicker in bands. So every frame is
+    // laid over the last known picture first: a small shift, turn and stretch (warp), and a brightness for each row and column.
+    setBase(b) {
+      const { sw, sh } = this, gx = new Float32Array(sw * sh), gy = new Float32Array(sw * sh);
+      for (const c of this.cells) { const x = c % sw, y = c / sw | 0; if (x > 0 && y > 0 && x < sw - 1 && y < sh - 1) { gx[c] = (b[c + 1] - b[c - 1]) / 2; gy[c] = (b[c + sw] - b[c - sw]) / 2; } }
+      this.base = { b, gx, gy };
+    }
+    sample(s, p) { // the small picture as seen through warp p
+      const { sw, sh } = this, o = new Float32Array(sw * sh), cx = sw / 2, cy = sh / 2;
+      for (const c of this.cells) {
+        const x = c % sw, y = c / sw | 0, u = (x - cx) / cx, v = (y - cy) / cy;
+        const X = Math.max(0, Math.min(sw - 1.001, x + p[0] + p[1] * u + p[2] * v)), Y = Math.max(0, Math.min(sh - 1.001, y + p[3] + p[4] * u + p[5] * v)), i = X | 0, j = Y | 0, a = X - i, b = Y - j, q = j * sw + i;
+        o[c] = (s[q] * (1 - a) + s[q + 1] * a) * (1 - b) + (s[q + sw] * (1 - a) + s[q + sw + 1] * a) * b;
+      }
+      return o;
+    }
+    gains(o, b) { // brightness of o against b, by row and then by column (medians, so a dart does not count)
+      const { sw, sh, cells } = this, line = (n, key, k) => {
+        const L = Array.from({ length: n }, () => []), all = [];
+        for (const c of cells) if (b[c] > 22 && b[c] < 240 && (c + (c / sw | 0)) % 2) { const r = o[c] / (b[c] * k(c)); L[key(c)].push(r); }
+        const mid = a => a.sort((x, y) => x - y)[a.length >> 1]; for (const l of L) if (l.length > 11) all.push(mid(l));
+        const g = all.length ? mid(all) : 1, m = L.map(l => l.length > 11 ? Math.max(.6, Math.min(1.6, l[l.length >> 1])) : g);
+        return m.map((_, i) => { let t = 0, w = 0; for (let j = -2; j <= 2; j++) if (m[i + j] !== undefined) { t += m[i + j]; w++; } return t / w; });
+      };
+      const row = line(sh, c => c / sw | 0, () => 1), col = line(sw, c => c % sw, c => row[c / sw | 0]);
+      return { row, col };
+    }
+    fit(s) { // find the warp and brightness that best explain frame s, and what is left over
+      const { sw, sh, cells } = this, { b, gx, gy } = this.base, p = Float64Array.from(this.warp), cx = sw / 2, cy = sh / 2; let o, g, E, sd = 3;
+      for (let it = 0; ; it++) {
+        o = this.sample(s, p); g = this.gains(o, b); E = new Float32Array(sw * sh); const a = [];
+        for (const c of cells) { E[c] = o[c] / (g.row[c / sw | 0] * g.col[c % sw]) - b[c]; if (c % 5 === 0) a.push(Math.abs(E[c])); }
+        sd = Math.max(1, 1.48 * a.sort((x, y) => x - y)[a.length >> 1]);
+        if (it === 5) break;
+        const A = Array.from({ length: 6 }, () => new Float64Array(7)), J = new Float64Array(6);
+        for (let i = it % 2; i < cells.length; i += 2) {
+          const c = cells[i], X = gx[c], Y = gy[c]; if (X * X + Y * Y < 9) continue;
+          const u = (c % sw - cx) / cx, v = ((c / sw | 0) - cy) / cy, w = 1 / (1 + (E[c] / (3 * sd + 4)) ** 2);
+          J[0] = X; J[1] = X * u; J[2] = X * v; J[3] = Y; J[4] = Y * u; J[5] = Y * v;
+          for (let r = 0; r < 6; r++) { const k = w * J[r]; for (let q = r; q < 6; q++) A[r][q] += k * J[q]; A[r][6] -= k * E[c]; }
+        }
+        for (let r = 0; r < 6; r++) { for (let q = 0; q < r; q++) A[r][q] = A[q][r]; A[r][r] = A[r][r] * 1.001 + 1; }
+        for (let c = 0; c < 6; c++) for (let r = 0; r < 6; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let q = c; q < 7; q++) A[r][q] -= f * A[c][q]; }
+        let big = 0; for (let r = 0; r < 6; r++) { const d = Math.max(-1.5, Math.min(1.5, A[r][6] / A[r][r])); p[r] += d; big = Math.max(big, Math.abs(d)); }
+        if (big < .01) it = 4;
+      }
+      return { p, g, E, sd };
+    }
+    // Share of the picture that differs: E against F (or against nothing), ignoring grain and lone specks.
+    differs(E, F, sd) {
+      const { sw, cells } = this, { gx, gy } = this.base, m = new Uint8Array(E.length), T = Math.max(8, 4 * sd) * (F ? 1.2 : 1), edge = F ? .5 : .35; let n = 0;
+      for (const c of cells) if (Math.abs(F ? E[c] - F[c] : E[c]) > T + edge * (Math.abs(gx[c]) + Math.abs(gy[c]))) m[c] = 1;
+      for (const c of cells) if (m[c] && m[c - 1] + m[c + 1] + m[c - sw] + m[c + sw] + m[c - sw - 1] + m[c - sw + 1] + m[c + sw - 1] + m[c + sw + 1] > 1) n++;
+      return n / cells.length;
     }
     push(img, now) {
-      const s = this.small(img.data), prev = this.prev;
-      this.prev = s;
-      if (!prev) return null;
-      const motion = this.changed(s, prev, 9);
-      this.motion = motion;
-      if (motion > .0025) { this.still = 0; this.last = []; return null; }
+      const s = this.small(img.data);
+      if (!this.base) { this.setBase(this.sample(s, this.warp)); return null; }
+      const f = this.fit(s), moved = this.differs(f.E, null, f.sd), lost = f.sd > 12 || moved > .35 || Math.max(...f.p.map(Math.abs)) > 12, motion = this.before ? this.differs(f.E, this.before, f.sd) : moved;
+      this.motion = motion; this.moved = moved; this.sd = f.sd;
+      if (lost && this.known) { // hardly anything matches: someone is right in front, or the phone has been moved
+        this.still = 0; this.hist = []; this.before = null; this.lostAt ||= now;
+        if (now < this.wait) return null;
+        this.wait = now + 600; const first = !this.blocked; this.blocked = true; return { type: 'blocked', first, since: now - this.lostAt };
+      }
+      this.lostAt = 0; if (!lost) this.warp = f.p; this.before = f.E;
+      if (motion > .0045) {
+        this.still = 0; this.hist = [];
+        if (!this.known) { this.setBase(this.sample(s, this.warp)); this.before = null; } // nothing learnt yet: start from here
+        return null;
+      }
       if (!this.still) this.still = now;
-      this.last.push(img.data); if (this.last.length > 3) this.last.shift();
-      if (now - this.still < 350 || this.last.length < 3) return null;
-      if (this.refS && this.changed(s, this.refS, 9) < .0009) { // nothing new
-        if (this.blocked) { this.blocked = false; return { type: 'clear' }; }
+      this.hist.push({ d: img.data, p: f.p, g: f.g }); if (this.hist.length > 4) this.hist.shift();
+      if (now - this.still < 350 || this.hist.length < 3) return null;
+      if (this.ref && moved < .0009) { // nothing new
+        if (this.blocked) { this.blocked = false; this.blockedAt = 0; return { type: 'clear' }; }
         return null;
       }
       if (now < this.wait) return null;
       const cur = this.average();
-      if (!this.ref) { this.keep(cur, s); return { type: 'ready' }; }
+      if (!this.known) { this.known = true; this.settle(cur); }
+      if (!this.ref) { this.keep(cur); return { type: 'ready' }; }
       const ev = this.judge(cur, now);
       if (ev.type === 'blocked') this.wait = now + 600; // someone is in the way: no need to look every frame
-      else { this.keep(cur, s); this.blocked = false; }
+      else { this.keep(cur); this.blocked = false; }
       return ev;
     }
-    keep(cur, s) { this.ref = cur; this.refS = s; if (!this.count) this.empty = cur; }
-    average() {
-      const [a, b, c] = this.last, o = new Uint8ClampedArray(a.length);
-      for (let i = 0; i < o.length; i++) o[i] = (a[i] + b[i] + c[i]) / 3;
+    settle(cur) { // the board was found in one shaky frame: place it again on the steady picture
+      const a = MARKS.map(([x, y]) => apply(this.H, x, y)), r = refineBoard({ width: this.w, height: this.h, data: cur }, a), size = Math.hypot(a[0][0] - a[2][0], a[0][1] - a[2][1]);
+      if (r.fit < .15 || r.pts.some((p, i) => Math.hypot(p[0] - a[i][0], p[1] - a[i][1]) > .03 * size)) return;
+      this.H = homography(MARKS, r.pts); this.inv = invert(this.H); this.pose = pose(this.H, this.cam);
+    }
+    keep(cur) { this.ref = cur; this.setBase(this.small(cur)); this.before = null; this.hist = []; this.still = 0; if (!this.count) this.empty = cur; }
+    average() { // the last few frames laid over each other in the board's own place
+      const { w, h, sw, sh } = this, sum = new Float32Array(w * h * 4), cx = sw / 2, cy = sh / 2, o = new Uint8ClampedArray(w * h * 4), k = this.hist.length;
+      for (const { d, p, g } of this.hist) for (let y = 0; y < h; y++) {
+        const ys = (y - 1.5) / 4, v = (ys - cy) / cy, gr = g.row[Math.max(0, Math.min(sh - 1, Math.round(ys)))];
+        const X0 = 4 * (p[0] - p[1] + p[2] * v), Xk = 1 + p[1] / cx, Y0 = y + 4 * (p[3] - p[4] + p[5] * v), Yk = p[4] / cx;
+        for (let x = 0; x < w; x++) {
+          const X = Math.max(0, Math.min(w - 1.001, X0 + (x - 1.5) * Xk + 1.5)), Y = Math.max(0, Math.min(h - 1.001, Y0 + (x - 1.5) * Yk)), i = X | 0, j = Y | 0, a = X - i, b = Y - j, q = (j * w + i) * 4, t = (y * w + x) * 4;
+          const e = 1 / (gr * g.col[Math.min(sw - 1, x >> 2)]), A = (1 - a) * (1 - b) * e, B = a * (1 - b) * e, C = (1 - a) * b * e, D = a * b * e;
+          sum[t] += d[q] * A + d[q + 4] * B + d[q + w * 4] * C + d[q + w * 4 + 4] * D;
+          sum[t + 1] += d[q + 1] * A + d[q + 5] * B + d[q + w * 4 + 1] * C + d[q + w * 4 + 5] * D;
+          sum[t + 2] += d[q + 2] * A + d[q + 6] * B + d[q + w * 4 + 2] * C + d[q + w * 4 + 6] * D;
+        }
+      }
+      for (let i = 0; i < o.length; i++) o[i] = sum[i] / k;
       return o;
     }
     // Per-pixel change between two pictures, forgiving small shake and exposure drift.
@@ -359,7 +466,7 @@
       }
       if (this.removing) return { type: 'none' };
       const dart = this.findDart(d, all, cur);
-      if (!dart) return { type: 'none' };
+      if (!dart) return { type: 'unsure' };
       this.count++;
       return dart;
     }
@@ -477,6 +584,6 @@
     }
   }
 
-  const V = { ORDER, R, MARKS, polar, scoreAt, wireGap, homography, invert, apply, pose, findBoard, refineBoard, Detector };
+  const V = { locate, ORDER, R, MARKS, polar, scoreAt, wireGap, homography, invert, apply, pose, findBoard, refineBoard, Detector };
   if (typeof module !== 'undefined') module.exports = V; else root.Vision = V;
 })(typeof self !== 'undefined' ? self : globalThis);

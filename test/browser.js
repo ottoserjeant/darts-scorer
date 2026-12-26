@@ -4,12 +4,12 @@ const fs = require('fs'), path = require('path'), http = require('http'), V = re
 const out = process.argv[2] || require('os').tmpdir(), W = 960, H = 720, FPS = 10;
 const throws = [[22, 14], [-5, 6], null, [2, -103], [-8, -60], [30, -99], null, [120, 40], [-103, 3], [6, 168 - 3], null]; // null = darts taken out
 (async () => {
-  const r = S.rng(4), cam = S.makeCam({ w: W, h: H, f: 1000, dist: 760, yaw: 33, pitch: -8, roll: 2 }), bg = S.background(cam), light = [.2, .3, .7];
+  const r = S.rng(4), cam = S.makeCam({ w: W, h: H, f: 1000, dist: 800, yaw: 30, pitch: 22, roll: 2 }), bg = S.background(cam), light = [.2, .3, .7];
   const file = path.join(out, 'cam.y4m'), fd = fs.openSync(file, 'w'); fs.writeSync(fd, `YUV4MPEG2 W${W} H${H} F${FPS}:1 Ip A1:1 C420jpeg\n`);
   const put = (buf, n, hand) => { for (let k = 0; k < n; k++) {
-    const im = S.shoot(buf, cam, r, { noise: 3, gain: 1 + S.gauss(r) * .004 }).data, Y = Buffer.alloc(W * H * 1.5);
+    const im = S.shoot(buf, cam, r, { noise: 7, gain: 1 + S.gauss(r) * .01, dx: S.gauss(r) * .6, dy: S.gauss(r) * .6 }).data, ph = r() * 6.28, Y = Buffer.alloc(W * H * 1.5);
     if (hand) for (let y = 200; y < 720; y++) for (let x = 250 + k * 40; x < 480 + k * 40; x++) { const p = (y * W + x) * 4; im[p] = 200; im[p + 1] = 150; im[p + 2] = 125; }
-    for (let i = 0; i < W * H; i++) Y[i] = .299 * im[i * 4] + .587 * im[i * 4 + 1] + .114 * im[i * 4 + 2];
+    for (let i = 0; i < W * H; i++) Y[i] = Math.min(255, (.299 * im[i * 4] + .587 * im[i * 4 + 1] + .114 * im[i * 4 + 2]) * (1 + .05 * Math.sin((i / W | 0) / 55 + ph))); // lamps flicker in bands
     for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { const p = (y * W + x) * 4, j = (y / 2) * (W / 2) + x / 2, [R, Gr, B] = [im[p], im[p + 1], im[p + 2]]; Y[W * H + j] = 128 - .1687 * R - .3313 * Gr + .5 * B; Y[W * H * 1.25 + j] = 128 + .5 * R - .4187 * Gr - .0813 * B; }
     fs.writeSync(fd, 'FRAME\n'); fs.writeSync(fd, Y);
   } };
@@ -26,9 +26,8 @@ const throws = [[22, 14], [-5, 6], null, [2, -103], [-8, -60], [30, -99], null, 
   await page.goto(`http://localhost:${srv.address().port}/`);
   const shot = n => page.screenshot({ path: path.join(out, n + '.png') });
   await shot('1-start'); await page.fill('#n0', 'Ann'); await page.fill('#n1', 'Bob'); await page.click('#begin'); await page.getByRole('button', { name: 'Use camera' }).click(); await page.click('#cam');
-  await page.waitForFunction(() => /Found it|Could not/.test(document.querySelector('#msg').textContent), null, { timeout: 15000 });
-  await shot('2-align'); console.log('finder:', await page.textContent('#msg'));
-  await page.getByRole('button', { name: 'Start scoring' }).click();
+  await page.waitForFunction(() => /Found/.test(document.querySelector('#msg').textContent), null, { timeout: 15000 }); await shot('2-align');
+  await page.waitForFunction(() => [...document.querySelectorAll('#tools button')].some(b => b.textContent === 'Line up'), null, { timeout: 15000 }); console.log('found the board and started by itself');
   const turns = () => page.evaluate(k => { const s = JSON.parse(localStorage[k]); return s.bull ? [] : [...s.turns, s.cur]; }, 'darts-scorer-1');
   let snap = false; const t0 = Date.now();
   while (Date.now() - t0 < 50000) { await page.waitForTimeout(300); const t = await turns(); if (!t.length) continue; if (!snap && t.flat().length === 3) { snap = true; await shot('3-live'); } if (t.length > want.length) break; }
