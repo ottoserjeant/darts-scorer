@@ -18,7 +18,7 @@ const throws = [[22, 14], [-5, 6], null, [2, -103], [-8, -60], [30, -99], null, 
   for (const t of throws) { if (!t) { put(buf, 5, true); buf = bg; put(bg, 18); want.push([]); continue; } buf = S.drawDart(buf, cam, S.randomDart(r, ...t), light); put(buf, 16); want.at(-1).push(G.name(V.scoreAt(...t))); }
   fs.closeSync(fd); want.pop(); want.shift(); // the first two darts are for the bull
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.mp3': 'audio/mpeg' };
-  const srv = http.createServer((q, a) => { const f = path.join(__dirname, '..', q.url === '/' ? 'index.html' : path.basename(q.url)); fs.readFile(f, (e, d) => { a.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(f)] || 'text/plain' }); a.end(d); }); }).listen(0);
+  const srv = http.createServer((q, a) => { const f = path.join(__dirname, '..', q.url === '/' ? 'index.html' : path.basename(q.url.split('?')[0])); fs.readFile(f, (e, d) => { a.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(f)] || 'text/plain' }); a.end(d); }); }).listen(0);
   const b = await require('playwright').chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${file}`] });
   const page = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true }); const errs = [];
   await page.addInitScript(() => { window.said = []; window.played = 0; addEventListener('call', e => said.push(e.detail)); const st = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (...a) { if (this.buffer.duration > .3) window.played++; return st.apply(this, a); }; speechSynthesis.speak = u => said.push('FALLBACK ' + u.text); });

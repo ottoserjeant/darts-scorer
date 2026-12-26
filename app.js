@@ -210,10 +210,10 @@ function tools() {
     if (waitClear || (waiting() && S.cur.length && (full() || det.removing))) T.push(['Darts are out', dartsOut]);
     else T.push(['Miss', () => setDart({ n: 0, m: 0 })]);
     T.push(show === 'camera' ? ['Board', () => setShow('board')] : ['Camera', () => setShow('camera')]);
-    T.push([trouble ? 'Line up again' : 'Line up', align, trouble]);
+    T.push(['Recentre', () => relock(true), trouble], ['Line up', align]);
   }
   if (mode === 'align') T.push(['Stop', stop]);
-  $('tools').replaceChildren(...T.map(([t, f, main]) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; if (main) b.className = 'main'; b.disabled = busy; return b; }));
+  $('tools').replaceChildren(...T.map(([t, f, main]) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; if (main) b.className = 'main'; b.disabled = busy || (relocking && t === 'Recentre'); return b; }));
 }
 function message(t) {
   if (t !== undefined) status = t;
@@ -255,7 +255,7 @@ function align(auto) {
 let helper, asked = 0; const waitingFor = new Map();
 function search(img, near) {
   if (helper === undefined) try {
-    helper = new Worker('finder.js'); helper.onmessage = e => { waitingFor.get(e.data.id)?.(e.data.r); waitingFor.delete(e.data.id); };
+    helper = new Worker('finder.js?v=3'); helper.onmessage = e => { waitingFor.get(e.data.id)?.(e.data.r); waitingFor.delete(e.data.id); };
     helper.onerror = () => { helper = null; for (const f of waitingFor.values()) f(undefined); waitingFor.clear(); };
   } catch { helper = null; }
   const here = () => new Promise(f => setTimeout(() => f(V.locate(img, near)), 30));
@@ -288,13 +288,17 @@ async function locate(auto) {
   }
 }
 // In play the view has changed for a while: if the phone was knocked, line up again without losing the turn.
+// `asked`: the Recentre button. Both keep the darts and the score of this turn.
 let relocking = false;
-async function relock() {
+async function relock(asked) {
   if (relocking) return; relocking = true;
+  if (asked) { message('Finding the board'); tools(); }
   try {
-    const was = det, p = await look(null);
-    if (mode === 'live' && det === was && p && apart(p, pts) > .006) { pts = p; goLive(true); }
-  } finally { relocking = false; }
+    const was = det, p = await look(asked ? pts : null);
+    if (mode !== 'live' || det !== was) return;
+    if (p && (asked || apart(p, pts) > .006)) { pts = p; goLive(true); if (asked) message(fitNote + 'Recentred on the board'); }
+    else if (asked) message('Cannot see the board. Get all of it in the picture, then tap Recentre again.');
+  } finally { relocking = false; if (asked) tools(); }
 }
 function turnBoard() { hunt++; // the colours repeat every two segments, so the finder can be one step round
   const H = V.homography(V.MARKS, pts); pts = [9, 99, 189, 279].map(a => V.apply(H, ...V.polar(170, a + 36)));
@@ -306,7 +310,7 @@ function goLive(moved) {
   for (let a = 0; a < 360; a += 10) for (const [x, y] of [V.apply(H, ...V.polar(205, a)), P.project(...V.polar(172, a), 165)]) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
   const x = Math.max(0, Math.floor(b[0])), y = Math.max(0, Math.floor(b[1])), W = Math.min(w, Math.ceil(b[2])) - x, Hh = Math.min(h, Math.ceil(b[3])) - y;
   if (!(W > 80 && Hh > 80)) return message('The board needs to be inside the picture');
-  const k = Math.min(1, 900 / Math.max(W, Hh));
+  const k = Math.min(1, 1080 / Math.max(W, Hh));
   crop = { x, y, w: W, h: Hh, k };
   const M = [k, 0, -x * k, 0, k, -y * k, 0, 0, 1], HC = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => M[r * 3] * H[c] + M[r * 3 + 1] * H[3 + c] + M[r * 3 + 2] * H[6 + c]));
   const old = det; hunt++;
@@ -331,7 +335,8 @@ function onEvent(ev) {
   else if (ev.type === 'dart' && !waitClear) {
     if (boardClear && S.cur.length && full()) advance(); // thrown before the last turn had moved on
     boardClear = reopened = false;
-    const d = { n: ev.n, m: ev.m, x: ev.x, y: ev.y, auto: true, close: ev.gap < 1.8, px: ev.px / crop.k + crop.x, py: ev.py / crop.k + crop.y };
+    const d = { n: ev.n, m: ev.m, x: ev.x, y: ev.y, auto: true, close: ev.gap < 1.8 || ev.score < 70, // near a wire, or not much of the dart could be made out
+      px: ev.px / crop.k + crop.x, py: ev.py / crop.k + crop.y };
     if (addDart(d)) { S.tally.read++; save(); message(''); }
   }
 }
@@ -340,7 +345,8 @@ function tick(now) {
   requestAnimationFrame(tick);
   if (mode === 'off' || video.readyState < 2) return;
   if (mode === 'live' && now - lastPush > 130) {
-    lastPush = now; const ev = det.push(grab(crop.x, crop.y, crop.w, crop.h, crop.k), now);
+    lastPush = now; const was = det.H, ev = det.push(grab(crop.x, crop.y, crop.w, crop.h, crop.k), now);
+    if (det.H !== was) pts = V.MARKS.map(m => V.apply(det.H, ...m)).map(([x, y]) => [x / crop.k + crop.x, y / crop.k + crop.y]); // it recentred itself on the clear board
     if (det?.still) { if (now - lastStill > 7000 && !ev) message(det.ref ? fitNote || 'Ready. Throw!' : 'Keep the board clear for a moment'); lastStill = now; }
     else if (now - lastStill > 7000) message('The picture keeps moving. Rest the phone on something solid.');
     if (ev && ev.type !== 'none') onEvent(ev);
@@ -354,7 +360,7 @@ function draw() {
   const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(view.clientWidth * dpr), Hh = Math.round(view.clientHeight * dpr);
   if (view.width !== W || view.height !== Hh) { view.width = W; view.height = Hh; }
   const [fw, fh] = frame(), box = mode === 'live' ? crop : { x: 0, y: 0, w: fw, h: fh }, s = Math.min(W / box.w, Hh / box.h);
-  T = { s, x: W / 2 - (box.x + box.w / 2) * s, y: Hh / 2 - (box.y + box.h / 2) * s, dpr };
+  T = { s, x: W / 2 - (box.x + box.w / 2) * s, y: Math.min(48 * dpr, (Hh - box.h * s) / 2) - box.y * s, dpr }; // high up: a stand may hide the bottom of the screen
   const at = p => [p[0] * s + T.x, p[1] * s + T.y];
   ctx.fillStyle = '#071b16'; ctx.fillRect(0, 0, W, Hh);
   ctx.drawImage(video, T.x, T.y, fw * s, fh * s);

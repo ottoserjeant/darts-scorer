@@ -1,4 +1,4 @@
-// A low phone that is still being put in place, and gets knocked between two darts. node test/knock.js <output folder>
+// A low phone that is still being put in place, gets knocked between two darts, and is recentred by hand between the next two. node test/knock.js <output folder>
 const fs = require('fs'), path = require('path'), http = require('http'), V = require('../vision.js'), S = require('./render.js'), G = require('../game.js');
 const out = process.argv[2] || require('os').tmpdir(), W = 720, H = 960, r = S.rng(11), file = path.join(out, 'knock.y4m'), fd = fs.openSync(file, 'w');
 const A = S.makeCam({ w: W, h: H, f: 950, dist: 800, yaw: 22, pitch: 42, oy: 60 }), B = S.makeCam({ w: W, h: H, f: 950, dist: 830, yaw: 17, pitch: 38, oy: 0, ox: 35, roll: 3 });
@@ -11,16 +11,16 @@ const put = (buf, cam, n) => { for (let k = 0; k < n; k++) {
 } };
 const wall = new Float32Array(W * H * 3).fill(115), a0 = S.background(A), b0 = S.background(B), light = [.15, .3, .7], d1 = S.randomDart(r, 0, -60), d2 = S.randomDart(r, 62, -3), d3 = S.randomDart(r, -40, 60);
 const a1 = S.drawDart(a0, A, d1, light), b1 = S.drawDart(b0, B, d1, light), b2 = S.drawDart(b1, B, d2, light), b3 = S.drawDart(b2, B, d3, light);
-put(wall, A, 30); put(a0, A, 70); put(a1, A, 25); put(b1, B, 70); put(b2, B, 20); put(b3, B, 20); put(b0, B, 40); fs.closeSync(fd);
+put(wall, A, 30); put(a0, A, 70); put(a1, A, 25); put(b1, B, 70); put(b2, B, 45); put(b3, B, 20); put(b0, B, 40); fs.closeSync(fd);
 const want = [d1, d2, d3].map(d => G.name(V.scoreAt(d.x, d.y)));
 (async () => {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.mp3': 'audio/mpeg' };
-  const srv = http.createServer((q, a) => { const f = path.join(__dirname, '..', q.url === '/' ? 'index.html' : path.basename(q.url)); fs.readFile(f, (e, d) => { a.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(f)] || 'text/plain' }); a.end(d); }); }).listen(0);
+  const srv = http.createServer((q, a) => { const f = path.join(__dirname, '..', q.url === '/' ? 'index.html' : path.basename(q.url.split('?')[0])); fs.readFile(f, (e, d) => { a.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(f)] || 'text/plain' }); a.end(d); }); }).listen(0);
   const b = await require('playwright').chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${file}`] });
   const p = await b.newPage({ viewport: { width: 390, height: 844 } }), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.route('**fonts.g**', q => q.abort()); await p.goto(`http://localhost:${srv.address().port}/`);
   await p.fill('#n0', 'Ann'); await p.fill('#n1', 'Bob'); await p.locator('#flist').check({ force: true }); await p.click('#begin'); await p.getByRole('button', { name: 'Use camera' }).click(); await p.click('#cam');
-  const st = () => p.evaluate(() => JSON.parse(localStorage['darts-scorer-1'])), t0 = Date.now(), log = []; let s, m = '';
-  while (Date.now() - t0 < 45000) { await p.waitForTimeout(150); const n = await p.textContent('#msg'); s = await st(); const l = `${n} [${s.cur.map(G.name)}]`; if (l !== m) { m = l; log.push(((Date.now() - t0) / 1000).toFixed(1) + 's ' + l); if (/Found the board again/.test(n)) await p.screenshot({ path: path.join(out, 'k-moved.png') }); } if (s.turns.length) break; }
+  const st = () => p.evaluate(() => JSON.parse(localStorage['darts-scorer-1'])), t0 = Date.now(), log = []; let s, m = '', tapped = false;
+  while (Date.now() - t0 < 45000) { await p.waitForTimeout(150); const n = await p.textContent('#msg'); s = await st(); const l = `${n} [${s.cur.map(G.name)}]`; if (l !== m) { m = l; log.push(((Date.now() - t0) / 1000).toFixed(1) + 's ' + l); if (/Found the board again/.test(n)) await p.screenshot({ path: path.join(out, 'k-moved.png') }); } if (s.cur.length === 2 && !tapped) { tapped = true; await p.screenshot({ path: path.join(out, 'k-two.png') }); await p.getByRole('button', { name: 'Recentre' }).click(); } if (s.turns.length) break; }
   const got = (s.turns[0] || s.cur).map(G.name); console.log(log.join('\n')); console.log('thrown', want.join(), 'scored', got.join(), 'takeout', s.turns.length === 1, 'errors', errs);
   const ok = s.turns.length === 1 && got.join() === want.join() && !errs.length; console.log(ok ? 'PASS' : 'FAIL'); await b.close(); srv.close(); fs.unlinkSync(file); process.exit(ok ? 0 : 1);
 })();

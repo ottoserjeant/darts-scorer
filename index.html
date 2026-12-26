@@ -17,20 +17,20 @@ button:disabled{opacity:.4;cursor:default}
 button.main{background:var(--red);border-color:var(--red);color:#fff}
 :focus-visible{outline:3px solid var(--cream);outline-offset:2px}
 [hidden]{display:none!important}
-#app{height:100%;display:grid;grid-template:auto minmax(0,1fr) auto auto/minmax(0,1fr)}
-header{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 16px}
+#app{height:100%;display:grid;grid-template:auto auto auto auto minmax(0,1fr)/minmax(0,1fr)}
+header{display:flex;align-items:center;gap:8px;padding:4px 8px 4px 16px}
 h1{font:600 22px/1 var(--num);margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header button{padding:0 12px}
 #stage{position:relative;background:var(--deep);overflow:hidden}
 #view,#board{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
-#board{height:calc(100% - 58px);padding:6px;touch-action:manipulation;cursor:pointer}
+#board{padding:6px;touch-action:manipulation;cursor:pointer}
 #board text{font:600 17px var(--num);fill:var(--ink);text-anchor:middle;dominant-baseline:central;pointer-events:none}
 video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
 #msg{position:absolute;left:10px;right:10px;top:10px;margin:0 auto;width:fit-content;max-width:calc(100% - 20px);padding:7px 14px;border-radius:8px;background:rgba(7,27,22,.9);font-weight:500;text-align:center;pointer-events:none}
-#tools{position:absolute;left:10px;right:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;pointer-events:none}
-#tools button{pointer-events:auto;background:var(--deep)}
+#tools{display:flex;gap:8px;padding:8px 16px 10px}
+#tools button{flex:1 1 auto;padding:0 8px;white-space:nowrap;background:var(--deep)}
 #tools button.main{background:var(--red)}
-#turn{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr)) auto;gap:8px;padding:10px 16px 4px}
+#turn{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr)) auto;gap:8px;padding:10px 16px 0}
 .slot{height:60px;padding:0 4px;font:600 28px/1 var(--num);background:var(--deep);position:relative}
 .slot{white-space:nowrap}
 #turn:has(#s3:not([hidden])) .slot{font-size:22px}
@@ -40,13 +40,13 @@ video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
 #total{font:700 44px/60px var(--num);min-width:74px;text-align:right;font-variant-numeric:tabular-nums}
 #acts{grid-column:1/-1;display:flex;gap:8px;align-items:center}
 #hint{flex:1;font-weight:500;color:var(--cream);line-height:1.25}
-#players{display:flex;gap:0;border-top:1px solid var(--line);margin-top:6px}
-.p{flex:1 1 0;padding:8px 8px 10px 16px;color:var(--dim);border-left:1px solid var(--line)}
+#players{display:flex;gap:0;border:solid var(--line);border-width:1px 0}
+.p{flex:1 1 0;padding:6px 8px 6px 16px;color:var(--dim);border-left:1px solid var(--line)}
 .p:first-child{border-left:0}
 .p.on{flex-grow:1.5;background:var(--cream);color:#1c1a15}
 .p b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .p output{display:block;font:700 clamp(44px,13vw,64px)/.95 var(--num);font-variant-numeric:tabular-nums}
-.p.on output{font-size:clamp(64px,21vw,104px)}
+.p.on output{font-size:clamp(64px,20vw,88px)}
 .p.on.bust output{color:#b3161c}
 .p span{font-size:14px;white-space:nowrap}
 .sc{display:flex;align-items:center;gap:12px}
@@ -63,7 +63,7 @@ video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
 #players.many .p i{font-size:16px}#players.many .p.on i{grid-area:3/1/4/3;font-size:28px}
 #players.many .p .sc{gap:8px}#players.many .p .lg{font-size:26px}#players.many .p.on .lg{font-size:44px}
 #players.many .p.on span{grid-area:2/1}#players.many .p.on .sc{grid-area:1/2/3/3;flex-direction:row-reverse;gap:18px}#players.many .p.on output{font-size:clamp(64px,19vw,84px);line-height:.95;padding:0}
-dialog{border:0;border-radius:12px;background:var(--bg);color:var(--ink);width:min(440px,calc(100vw - 24px));max-height:calc(100% - 24px);padding:20px;overflow:auto}
+dialog{margin:12px auto auto;border:0;border-radius:12px;background:var(--bg);color:var(--ink);width:min(440px,calc(100vw - 24px));max-height:78%;padding:20px;overflow:auto}
 dialog::backdrop{background:rgba(3,12,10,.75)}
 dialog h2{font:600 28px/1.05 var(--num);margin:0 0 14px}
 fieldset{border:0;padding:0;margin:0 0 16px}legend{padding:0;margin-bottom:6px;font-weight:600}
@@ -83,28 +83,29 @@ ol,dialog p{margin:0 0 14px;padding:0}ol{padding-left:22px}li{margin-bottom:8px}
 #entry{display:flex;align-items:center;gap:14px;margin:4px 0 12px;min-height:72px}
 #typed{font:700 72px/1 var(--num);min-width:108px;font-variant-numeric:tabular-nums}
 #leaves{flex:1;color:var(--cream);font-weight:500;line-height:1.3}
-#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px}
-#pad button{height:54px;font:600 28px/1 var(--num);background:var(--deep);touch-action:manipulation}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+#pad button{height:50px;font:600 28px/1 var(--num);background:var(--deep);touch-action:manipulation}
 #pad button.word{font-size:20px}
 #type,#undo{padding:0 12px;white-space:nowrap}
 #credit{font-size:13px}#credit a{color:inherit}
 #tally{color:var(--dim);font-size:14px}
 .end{display:flex;gap:8px;justify-content:flex-end}
+#setup>.end,#help>.end{position:sticky;bottom:-20px;margin:0 -20px -20px;padding:12px 20px;background:var(--bg);border-top:1px solid var(--line)}
 @media(max-width:375px){#who .pick span,#calls .pick span{font-size:17px}}
 @media(min-width:760px){
- #app{grid-template:auto auto minmax(0,1fr)/minmax(0,1.25fr) minmax(300px,1fr)}
- header{grid-column:1/-1}#stage{grid-row:2/4}#turn{padding:16px 20px;align-content:start}
- #players{flex-direction:column;margin:0;align-self:stretch}
+ #app{grid-template:auto auto auto minmax(0,1fr)/minmax(0,1.25fr) minmax(300px,1fr)}
+ header{grid-column:1/-1}#stage{grid-area:2/1/5/2}#players,#turn,#tools{grid-column:2}#turn{padding:16px 20px 0}#tools{padding:8px 20px;align-self:start}
+ #players{flex-direction:column}
  .p{border-left:0;border-top:1px solid var(--line);padding:10px 20px}.p:first-child{border-top:0}
  .p output{font-size:clamp(48px,7vh,72px)}.p.on output{font-size:clamp(96px,20vw,220px);line-height:.85;padding:6px 0}
 }
 @media(max-height:560px) and (min-width:560px){
  #score{width:min(640px,calc(100vw - 24px));padding:12px 16px}#score[open]{display:grid;grid-template-columns:1fr 1fr;column-gap:20px;align-content:start}
- #score h2{margin:0 0 8px}#pad{grid-column:2;grid-row:1/5;margin:0}#pad button{height:48px}#score .end{align-self:end}
- #app{grid-template:auto auto minmax(0,1fr)/minmax(0,1fr) minmax(280px,1fr)}
- header{grid-column:1/-1}#stage{grid-row:2/4}#turn{padding:8px 12px}.slot{height:48px}#total{line-height:48px;font-size:36px}
- #board{left:70px;width:calc(100% - 70px);height:100%}#tools{right:auto;flex-direction:column}#msg{margin:0;max-width:60%} 
- #players{margin:0;flex-direction:row}.p{padding:4px 12px;border-top:0;border-left:1px solid var(--line)}.p output{font-size:36px}.p.on output{font-size:68px;line-height:.9;padding:0}
+ #score h2{margin:0 0 8px}#pad{grid-column:2;grid-row:1/5;margin:0}#pad button{height:48px}#score .end{align-self:start}
+ dialog{max-height:calc(100% - 24px)}
+ #app{grid-template:auto auto auto minmax(0,1fr)/minmax(0,1fr) minmax(320px,1fr)}
+ header{grid-column:1/-1;padding:0 8px 0 12px}#stage{grid-area:2/1/5/2}#players,#turn,#tools{grid-column:2}#turn{padding:8px 12px 0}#tools{padding:8px 12px;align-self:start}.slot{height:48px}#total{line-height:48px;font-size:36px}
+ #players{flex-direction:row}#players.many .p:not(.on) span{display:none}.p{padding:4px 12px;border-top:0;border-left:1px solid var(--line)}.p output{font-size:36px}.p.on output{font-size:68px;line-height:.9;padding:0}
 }
 </style>
 </head>
@@ -115,19 +116,19 @@ ol,dialog p{margin:0 0 14px;padding:0}ol{padding-left:22px}li{margin-bottom:8px}
     <button id="voice" aria-pressed="true">Voice on</button>
     <button id="game">Game</button>
   </header>
-  <main id="stage">
-    <video id="video" playsinline muted></video>
-    <canvas id="view" hidden></canvas>
-    <svg id="board" viewBox="-212 -212 424 424" role="application" aria-label="Dartboard. Tap where the dart landed."></svg>
-    <p id="msg" role="status" hidden></p>
-    <div id="tools"></div>
-  </main>
+  <section id="players" aria-label="Scores"></section>
   <section id="turn" aria-label="This turn">
     <button class="slot" id="s0"></button><button class="slot" id="s1"></button><button class="slot" id="s2"></button><button class="slot" id="s3" hidden></button>
     <output id="total">0</output>
     <div id="acts"><span id="hint"></span><button id="type">Enter score</button><button id="undo">Undo</button></div>
   </section>
-  <section id="players" aria-label="Scores"></section>
+  <div id="tools"></div>
+  <main id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="view" hidden></canvas>
+    <svg id="board" viewBox="-212 -212 424 424" role="application" aria-label="Dartboard. Tap where the dart landed."></svg>
+    <p id="msg" role="status" hidden></p>
+  </main>
 </div>
 
 <dialog id="dlg">
@@ -156,7 +157,7 @@ ol,dialog p{margin:0 0 14px;padding:0}ol{padding-left:22px}li{margin-bottom:8px}
     </div>
     <div class="note">Changes straight away. No need to start a new game.</div></fieldset>
     <p id="tally"></p>
-    <p class="note" id="credit">Version 2. Caller made with the Piper VCTK voice. Voice data: <a href="https://datashare.ed.ac.uk/handle/10283/3443">CSTR VCTK Corpus</a>, University of Edinburgh, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, altered.</p>
+    <p class="note" id="credit">Version 3. Caller made with the Piper VCTK voice. Voice data: <a href="https://datashare.ed.ac.uk/handle/10283/3443">CSTR VCTK Corpus</a>, University of Edinburgh, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, altered.</p>
     <div class="end"><button type="button" id="cancel">Cancel</button><button class="main" id="begin">Start new game</button></div>
   </form>
 </dialog>
@@ -165,8 +166,8 @@ ol,dialog p{margin:0 0 14px;padding:0}ol{padding-left:22px}li{margin-bottom:8px}
   <h2 id="scoreT">Enter score</h2>
   <div class="row" id="whose"></div>
   <div id="entry"><output id="typed"></output><span id="leaves" role="status"></span></div>
+  <div class="end" id="scoreEnd"><button id="scoreNo">Cancel</button><button class="main" id="scoreOk">Save score</button></div>
   <div id="pad"></div>
-  <div class="end"><button id="scoreNo">Cancel</button><button class="main" id="scoreOk">Save score</button></div>
 </dialog>
 
 <dialog id="help">
@@ -181,8 +182,8 @@ ol,dialog p{margin:0 0 14px;padding:0}ol{padding-left:22px}li{margin-bottom:8px}
   <p>The picture is only used on this phone. Nothing is recorded or sent.</p>
   <div class="end"><button id="nocam">Not now</button><button class="main" id="cam">Open camera</button></div>
 </dialog>
-<script src="vision.js"></script>
-<script src="game.js"></script>
-<script src="app.js"></script>
+<script src="vision.js?v=3"></script>
+<script src="game.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

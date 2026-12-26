@@ -222,6 +222,8 @@
     const f = findBoard(img); return f && (!r || f.fit > r.fit + .02) ? f : r;
   }
 
+  // Settings for finding the steel point, tuned on simulated darts (mm where it matters).
+  const TUNE = { grain: 5, edge: .03, core: .7, thr: 1.8, lo: .6, hi: 2, depth: .3 };
   // ---------- dart detection ----------
   // Feed frames to push(). It waits for the picture to go still, compares it with the last
   // still picture, and reports {type:'dart'|'takeout'|'blocked'|'clear'}.
@@ -352,19 +354,19 @@
       }
       if (now < this.wait) return null;
       const cur = this.average();
-      if (!this.known) { this.known = true; this.settle(cur); }
+      this.known = true;
       if (!this.ref) { this.keep(cur); return { type: 'ready' }; }
       const ev = this.judge(cur, now);
       if (ev.type === 'blocked') this.wait = now + 600; // someone is in the way: no need to look every frame
       else { this.keep(cur); this.blocked = false; }
       return ev;
     }
-    settle(cur) { // the board was found in one shaky frame: place it again on the steady picture
+    settle(cur) { // the board is clear: place it on the wires again, so that tiny slips never add up over a game
       const a = MARKS.map(([x, y]) => apply(this.H, x, y)), r = refineBoard({ width: this.w, height: this.h, data: cur }, a), size = Math.hypot(a[0][0] - a[2][0], a[0][1] - a[2][1]);
-      if (r.fit < .15 || r.pts.some((p, i) => Math.hypot(p[0] - a[i][0], p[1] - a[i][1]) > .03 * size)) return;
-      this.H = homography(MARKS, r.pts); this.inv = invert(this.H); this.pose = pose(this.H, this.cam);
+      if (r.fit < Math.max(.15, .8 * (this.sharp || 0)) || r.pts.some((p, i) => Math.hypot(p[0] - a[i][0], p[1] - a[i][1]) > .03 * size)) return;
+      this.sharp = Math.max(this.sharp || 0, r.fit); this.H = homography(MARKS, r.pts); this.inv = invert(this.H); this.pose = pose(this.H, this.cam);
     }
-    keep(cur) { this.ref = cur; this.setBase(this.small(cur)); this.before = null; this.hist = []; this.still = 0; if (!this.count) this.empty = cur; }
+    keep(cur) { this.ref = cur; this.setBase(this.small(cur)); this.before = null; this.hist = []; this.still = 0; if (!this.count) { this.empty = cur; this.settle(cur); } }
     average() { // the last few frames laid over each other in the board's own place
       const { w, h, sw, sh } = this, sum = new Float32Array(w * h * 4), cx = sw / 2, cy = sh / 2, o = new Uint8ClampedArray(w * h * 4), k = this.hist.length;
       for (const { d, p, g } of this.hist) for (let y = 0; y < h; y++) {
@@ -507,25 +509,72 @@
       for (const l of lines) { if (tries.length === 14 || l.s < lines[0].s * .35) break; if (!tries.some(q => Math.abs(q.a - l.a) < .12 && Math.abs(q.v - l.v) < 5 * ppm)) tries.push(l); }
       if (sin < .3) tries.push(...tries.map(l => ({ ...l, a: l.a + Math.PI, v: -l.v }))); // nearly head-on: either end could be the point
       let best = null;
-      // Plain difference with sub-pixel alignment: no tolerance next to wires, so only used at the very tip.
-      const strict = (x, y) => {
-        const X = x + d.fx, Y = y + d.fy, u = Math.floor(X), v = Math.floor(Y), a = X - u, b = Y - v, p = (v * w + u) * 4, q = (y * w + x) * 4;
-        if (u < 0 || v < 0 || u >= w - 1 || v >= this.h - 1) return 0;
-        let m = 0, cr = 0, rr = 1; const C = [0, 0, 0], R = [0, 0, 0];
-        for (let c = 0; c < 3; c++) {
-          C[c] = (cur[p + c] * (1 - a) + cur[p + 4 + c] * a) * (1 - b) + (cur[p + w * 4 + c] * (1 - a) + cur[p + w * 4 + 4 + c] * a) * b; R[c] = d.g[c] * this.ref[q + c];
-          m = Math.max(m, Math.abs(C[c] - R[c])); cr += C[c] * R[c]; rr += R[c] * R[c];
-        }
-        const k = cr / rr; return k < .96 && k > .4 && Math.max(...C.map((v, c) => Math.abs(v - k * R[c]))) < 14 ? 0 : m;
-      };
-      for (const l of tries) { const r = this.traceDart(d, pts, l, c, sin, half, strict); if (r && (!best || r.score > best.score)) best = r; }
+      for (const l of tries) { const r = this.traceDart(d, pts, l, c, sin, half); if (r && (!best || r.score > best.score)) best = r; }
       if (!best) return null;
-      const { px: ix, py: iy, len } = best, [x, y] = apply(this.inv, ix, iy);
+      const { len } = best, [ix, iy] = this.tipOnLine(d, cur, ...best.line), [x0, y0] = apply(this.inv, ix, iy), [sx, sy] = this.local(x0, y0), x = x0 - sx, y = y0 - sy;
       if (Math.hypot(x, y) > 230) return null;
       return { type: 'dart', x, y, px: ix, py: iy, ...scoreAt(x, y), gap: wireGap(x, y), len, score: best.score };
     }
+    // No lens is perfect and no board quite round, so the rings near a dart can sit a few mm from where the four marks say.
+    // Slide the drawn pattern over the picture of the empty board, just around (x, y), until the colours line up.
+    local(x, y) {
+      const d = this.empty, { w, h, H } = this, reach = 30; if (!d || Math.hypot(x, y) > 185) return [0, 0];
+      const P = []; // what should be where: red +1, green -1, else 0; and light +1, dark -1
+      for (let v = -reach; v <= reach; v += 1.5) for (let u = -reach; u <= reach; u += 1.5) {
+        const X = x + u, Y = y + v, r = Math.hypot(X, Y); if (u * u + v * v > reach * reach || r > 186 || wireGap(X, Y) < .9) continue;
+        const i = Math.floor(((Math.atan2(X, -Y) * 180 / Math.PI + 369) % 360) / 18) % 20, even = i % 2 === 0, ring = (r > R.t0 && r < R.t1) || (r > R.d0 && r < R.d1);
+        P.push([X, Y, r < R.bull ? 1 : r < R.outer ? -1 : ring ? (even ? 1 : -1) : 0, r < R.outer || ring || r > R.d1 ? 0 : even ? -1 : 1, Math.exp(-(u * u + v * v) / 450)]);
+      }
+      const score = (a, b) => {
+        let s = 0, t = 0;
+        for (const [X, Y, col, lum, k] of P) {
+          const W = H[6] * (X + a) + H[7] * (Y + b) + H[8], u = (H[0] * (X + a) + H[1] * (Y + b) + H[2]) / W, v = (H[3] * (X + a) + H[4] * (Y + b) + H[5]) / W;
+          if (!(u >= 0 && v >= 0 && u < w - 1 && v < h - 1)) continue;
+          const i = u | 0, j = v | 0, p = u - i, q = v - j, n = (j * w + i) * 4, g = c => (d[n + c] * (1 - p) + d[n + 4 + c] * p) * (1 - q) + (d[n + w * 4 + c] * (1 - p) + d[n + w * 4 + 4 + c] * p) * q;
+          const r = g(0), e = g(1), f = g(2), rg = (r - e) / Math.max(r + e + f, 70); t += k;
+          s += k * (col ? Math.min(.4, col * rg) : -.7 * Math.min(.4, Math.abs(rg))) + k * .35 * lum * (r + e + f) / 765;
+        }
+        return s / t - .0006 * (a * a + b * b);
+      };
+      let a = 0, b = 0, s = score(0, 0);
+      for (const step of [2, 1, .5, .25]) for (let go = true, n = 0; go && n < 6; n++) { go = false; for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]]) { const A = a + u * step, B = b + v * step; if (Math.hypot(A, B) > 7) continue; const q = score(A, B); if (q > s) { s = q; a = A; b = B; go = true; } } }
+      return [a, b];
+    }
+    // A dart is straight, so its steel point carries on along the line of the barrel. Try small shifts and turns of that line and
+    // find where the change from the old picture stops. How long a dart should look from here keeps the answer sensible.
+    tipOnLine(d, cur, tx, ty, ux, uy, len, want) {
+      const { w, h, ppm, ref } = this, st = .5, U0 = -Math.round(45 * ppm / st), U1 = Math.round(34 * ppm / st), V1 = Math.round(6 * ppm / st), nu = U1 - U0 + 1, nv = 2 * V1 + 1;
+      const get = (im, x, y, c) => { const i = x | 0, j = y | 0, a = x - i, b = y - j, p = (j * w + i) * 4 + c; return (im[p] * (1 - a) + im[p + 4] * a) * (1 - b) + (im[p + w * 4] * (1 - a) + im[p + w * 4 + 4] * a) * b; };
+      const Q = new Float32Array(nu * nv); // how surprising each spot is, allowing for grain and for edges in the old picture
+      for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+        const u = (i + U0) * st, v = (j - V1) * st, x = tx + u * ux - v * uy, y = ty + u * uy + v * ux; let q = 0;
+        if (x < 6 || y < 6 || x > w - 8 || y > h - 8) continue;
+        let cr = 0, rr = 1, edge = 0; const C = [0, 0, 0], O = [0, 0, 0];
+        for (let c = 0; c < 3; c++) {
+          C[c] = get(cur, x + d.fx, y + d.fy, c); O[c] = d.g[c] * get(ref, x, y, c); cr += C[c] * O[c]; rr += O[c] * O[c];
+          const e = C[c] - O[c], gx = get(ref, x + 1, y, c) - get(ref, x - 1, y, c), gy = get(ref, x, y + 1, c) - get(ref, x, y - 1, c);
+          q += e * e / (TUNE.grain * TUNE.grain + TUNE.edge * (gx * gx + gy * gy)); edge += gx * gx + gy * gy;
+        }
+        q = Math.min(6, Math.sqrt(q / 3)); const k = cr / rr; // the dart's own shadow carries on past the point: it dims every colour alike
+        if (q > 1.2 && k < .96 && k > .35 && Math.max(...C.map((v, c) => Math.abs(v - k * O[c]))) < 9 + .04 * Math.sqrt(edge)) q = 1.5;
+        Q[i * nv + j] = q;
+      }
+      const core = Math.max(1, Math.round(TUNE.core * ppm / st)), W = new Float32Array(nu * nv).fill(0); // averaged across the width of the steel
+      for (let i = 0; i < nu; i++) { let a = 0; for (let j = 0; j < nv; j++) { a += Q[i * nv + j]; if (j > 2 * core) a -= Q[i * nv + j - 2 * core - 1]; if (j >= 2 * core) W[i * nv + j - core] = a / (2 * core + 1); } }
+      let best = null; const far = nu - 1, sd = 20 * ppm;
+      for (let o = -3 * ppm; o <= 3 * ppm; o += .5) for (let t = -.09; t <= .0901; t += .015) { // sideways shift where the steel meets the barrel, and turn
+        let s = 0; const bend = (o / ppm) ** 2 / 2 + (t / .05) ** 2 / 2;
+        for (let i = far; i >= 0; i--) {
+          const u = (i + U0) * st, v = o + t * (u - 25 * ppm), j = Math.round(v / st) + V1; if (j < core || j >= nv - core) break;
+          s += Math.max(-TUNE.lo, Math.min(TUNE.hi, W[i * nv + j] - TUNE.thr)) * st / ppm;
+          const L = len * ppm - u - want * ppm, k = s - bend - TUNE.depth * L * L / (2 * sd * sd);
+          if (!best || k > best.k) best = { k, u, v };
+        }
+      }
+      return best ? [tx + best.u * ux - best.v * uy, ty + best.u * uy + best.v * ux] : [tx, ty];
+    }
     // Follow one candidate line from flight to point, and judge how much it looks like a dart.
-    traceDart(d, pts, line, c, sin, half, strict) {
+    traceDart(d, pts, line, c, sin, half) {
       const { ppm, w, h } = this, T = Math.max(12, d.T * .6), nb = Math.max(1, Math.round(1.6 * ppm));
       let ang = line.a, px = c[0] - Math.sin(ang) * line.v, py = c[1] + Math.cos(ang) * line.v;
       const fit = (band, lo, hi) => { // re-centre the axis on the narrow parts (point, barrel, shaft)
@@ -573,14 +622,7 @@
       for (const [x, y, wt] of pts) { const u = ((x - px) * ux + (y - py) * uy - r.tip) / (r.top - r.tip), v = Math.abs(-(x - px) * uy + (y - py) * ux); if (v > 4 * ppm && v < 24 * ppm) { if (u > .55 && u < 1.15) far += wt; else if (u > -.15 && u < .45) near += wt; } }
       const lean = Math.abs(Math.atan2(Math.sin(ang - line.out), Math.cos(ang - line.out)));
       const score = r.s + 22 * (far - near) / (far + near + 40 * ppm) - (sin < .3 ? 4 : 14) * lean;
-      // Creep along the last few mm of thin steel, letting the path bend slightly to stay on it.
-      let tx = px + r.tip * ux, ty = py + r.tip * uy, side = 0, miss = 0, ex = tx, ey = ty; const wide = Math.round(2 * ppm);
-      for (let k = 1; k < 28 * ppm && miss < 2.5 * ppm; k++) {
-        const X = tx - k * ux, Y = ty - k * uy; let n = 0, m = 0;
-        for (let v = -wide; v <= wide; v++) { const a = Math.round(X - (side + v) * uy), b = Math.round(Y + (side + v) * ux); if (a >= 0 && b >= 0 && a < w && b < h && strict(a, b) > 30) { n++; m += v; } }
-        if (n >= 2) { side += Math.max(-.3, Math.min(.3, m / n)); if (Math.abs(side) > 5 * ppm) break; miss = 0; ex = X - side * uy; ey = Y + side * ux; } else miss++;
-      }
-      return { score, len: r.len, px: ex, py: ey };
+      return { score, len: r.len, line: [px + r.tip * ux, py + r.tip * uy, ux, uy, r.len, want] };
     }
   }
 
