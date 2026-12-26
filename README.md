@@ -15,7 +15,7 @@ The camera picture stays on the phone. Nothing is recorded or sent.
 
 ## Setting up the camera
 
-1. Fix the phone to a stand or shelf, 60 to 100 cm from the board and off to one side, at roughly a 30 degree angle and close to the height of the board. From far below, the flights hide the points.
+1. Fix the phone to a stand or shelf, 60 to 100 cm from the board, below it or off to one side, looking at it from 20 to 45 degrees off straight on. From straight on, the flights hide the points.
 2. Light the board evenly and take the darts out.
 3. Get the whole board in the picture. The app finds it, starts by itself and says **Ready. Throw!** If the phone gets knocked, it finds the board again. It also lines itself up again each time the darts come out, and **Recentre** does it at any time without losing the turn.
 
@@ -36,6 +36,7 @@ Plain HTML and JavaScript with no build step.
     node test/stress.js 4             # flicker, grain, wobble, focus and brightness shifts
     node test/rings.js 6              # doubles and trebles only, through a phone lens
     node test/tap.js out              # scoring by hand (needs playwright)
+    node test/double.js 5             # is every dart counted once, and only once?
     node test/browser.js out          # whole app with a simulated camera film (needs playwright)
     node test/knock.js out            # low phone, knocked mid-turn (needs playwright)
 

@@ -255,7 +255,7 @@ function align(auto) {
 let helper, asked = 0; const waitingFor = new Map();
 function search(img, near, quick) {
   if (helper === undefined) try {
-    helper = new Worker('finder.js?v=4'); helper.onmessage = e => { waitingFor.get(e.data.id)?.(e.data.r); waitingFor.delete(e.data.id); };
+    helper = new Worker('finder.js?v=5'); helper.onmessage = e => { waitingFor.get(e.data.id)?.(e.data.r); waitingFor.delete(e.data.id); };
     helper.onerror = () => { helper = null; for (const f of waitingFor.values()) f(undefined); waitingFor.clear(); };
   } catch { helper = null; }
   const here = () => new Promise(f => setTimeout(() => f(V.locate(img, near, quick)), 30));
@@ -318,7 +318,7 @@ function goLive(moved) {
   trouble = false; lastStill = performance.now();
   if (moved === true && old) det.adopt(old, boardClear ? 0 : onBoard()); else { waitClear = reopened = false; boardClear = true; }
   S.pts = { w, h, p: pts }; save(); mode = 'live'; setShow('camera');
-  fitNote = det.ppm < .9 ? 'Move the phone closer for better accuracy. ' : det.pose.tilt < 14 ? 'Too straight on: move the phone to one side. ' : det.pose.tilt > 47 ? 'Steep angle, so flights may hide some points. Move the phone nearer to board height. ' : '';
+  fitNote = det.ppm < .9 ? 'Move the phone closer for better accuracy. ' : det.pose.tilt < 14 ? 'Too straight on: move the phone lower or to one side. ' : det.pose.tilt > 55 ? 'Very steep angle. Move the phone round a little. ' : '';
   message(moved === true ? 'The phone moved. Found the board again.' : fitNote + 'Keep the board clear for a moment'); render();
 }
 
@@ -326,6 +326,7 @@ function onEvent(ev) {
   if (ev.type === 'blocked') { if (ev.since > 1200) relock(); if (ev.since > 6000) { trouble = true; message('The view has changed. Has the phone moved?'); tools(); } return; }
   if (trouble) { trouble = false; tools(); }
   if (ev.type === 'unsure') message('Something changed but I could not read it. Tap where the dart landed.');
+  else if (ev.type === 'same') message('A dart moved a little. Not counted again.');
   else if (ev.type === 'ready' || ev.type === 'clear') message('Ready. Throw! ' + fitNote);
   else if (ev.type === 'takeout') { boardClear = true; if (waitClear) waitClear = false; else if (S.cur.length && (!S.bull || full())) advance(); tools(); message('Ready. Throw! ' + fitNote); }
   else if (ev.type === 'removed') {

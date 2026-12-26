@@ -279,12 +279,13 @@
       for (let y = 0; y < this.sh; y++) for (let x = 0; x < this.sw; x++) if (this.region[(y * 4 + 2) * w + x * 4 + 2]) this.cells.push(y * this.sw + x);
       this.reset();
     }
-    reset() { this.known = false; this.ref = this.empty = this.base = this.before = null; this.warp = new Float64Array(6); this.hist = []; this.still = 0; this.count = 0; this.removing = false; this.blockedAt = 0; this.wait = 0; this.lostAt = 0; this.blocked = false; }
+    reset() { this.dirty = false; this.marks = null; this.darts = []; this.sizes = []; this.known = false; this.ref = this.empty = this.base = this.before = null; this.warp = new Float64Array(6); this.hist = []; this.still = 0; this.count = 0; this.removing = false; this.blockedAt = 0; this.wait = 0; this.lostAt = 0; this.blocked = false; }
     // Accept whatever is on the board now as known (after a manual correction).
-    rebase(count) { this.count = count; this.removing = false; this.ref = this.before = null; if (!count) this.empty = null; this.hist = []; this.still = 0; }
+    rebase(count) { this.count = count; this.removing = false; this.ref = this.before = null; if (!count) { this.empty = null; this.darts = []; this.marks = null; this.dirty = false; } this.hist = []; this.still = 0; }
     // The phone was moved while darts were in: redraw the old picture of the empty board from the new place.
     adopt(old, count) {
-      this.count = count; if (!old.empty || !count) return;
+      this.count = count; this.sizes = old.sizes; if (count) { this.darts = old.darts; this.last = old.last; }
+      if (!old.empty || !count) return;
       const { w, h } = this, { w: ow, h: oh, empty: e } = old, G = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => [0, 1, 2].reduce((t, k) => t + old.H[r * 3 + k] * this.inv[k * 3 + c], 0))), o = new Uint8ClampedArray(w * h * 4);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const [X, Y] = apply(G, x, y), i = Math.max(0, Math.min(ow - 1, Math.round(X))), j = Math.max(0, Math.min(oh - 1, Math.round(Y))), p = (y * w + x) * 4, q = (j * ow + i) * 4;
@@ -399,7 +400,7 @@
       if (!this.ref) { this.keep(cur); return { type: 'ready' }; }
       const ev = this.judge(cur, now);
       if (ev.type === 'blocked') this.wait = now + 600; // someone is in the way: no need to look every frame
-      else { this.keep(cur); this.blocked = false; }
+      else { this.keep(cur, ev.type === 'unsure'); this.blocked = false; }
       return ev;
     }
     settle(cur) { // the board is clear: place it on the wires again, so that tiny slips never add up over a game
@@ -407,7 +408,8 @@
       if (r.fit < Math.max(.15, .8 * (this.sharp || 0)) || r.pts.some((p, i) => Math.hypot(p[0] - a[i][0], p[1] - a[i][1]) > .03 * size)) return;
       this.sharp = Math.max(this.sharp || 0, r.fit); this.H = homography(MARKS, r.pts); this.inv = invert(this.H); this.pose = pose(this.H, this.cam);
     }
-    keep(cur) { this.ref = cur; this.setBase(this.small(cur)); this.before = null; this.hist = []; this.still = 0; if (!this.count) { this.empty = cur; this.settle(cur); } }
+    // dirty: something is on the board that could not be read, so this is no picture of an empty board.
+    keep(cur, dirty) { this.dirty ||= !this.count && !!dirty; this.ref = cur; this.setBase(this.small(cur)); this.before = null; this.hist = []; this.still = 0; if (!this.count && !this.dirty) { this.empty = cur; this.settle(cur); } }
     average() { // the last few frames laid over each other in the board's own place
       const { w, h, sw, sh } = this, sum = new Float32Array(w * h * 4), cx = sw / 2, cy = sh / 2, o = new Uint8ClampedArray(w * h * 4), k = this.hist.length;
       for (const { d, p, g } of this.hist) for (let y = 0; y < h; y++) {
@@ -488,8 +490,9 @@
     judge(cur, now) {
       const mm2 = 1 / (this.ppm * this.ppm);
       if (this.count && this.empty) {
-        const e = this.diff(cur, this.empty), left = this.blobs(e.D, e.T).filter(b => b.solid * mm2 > 45);
-        if (!left.length) { this.count = 0; this.removing = false; return { type: 'takeout' }; }
+        // Look only where counted darts were: whatever else has changed, on the wall say, does not mean that darts are still in.
+        const e = this.diff(cur, this.empty); if (this.marks) for (let i = 0; i < e.D.length; i++) if (!this.marks[i]) e.D[i] = 0;
+        if (!this.blobs(e.D, e.T).some(b => b.solid * mm2 > 45)) { this.count = 0; this.darts = []; this.marks = null; this.dirty = false; this.removing = false; return { type: 'takeout' }; }
       }
       const d = this.diff(cur, this.ref); this.dropShadows(d, cur);
       const all = this.blobs(d.D, d.T).filter(b => b.length * mm2 > 25);
@@ -502,16 +505,36 @@
       this.blockedAt = 0;
       if (!all.length || Math.max(...all.map(b => b.solid)) * mm2 < 45) return { type: 'none' };
       // Has a dart come out rather than gone in? Then those pixels look like the empty board again.
-      if (this.count && this.empty) {
+      if ((this.count || this.dirty) && this.empty) {
         const b = all[0], g = this.diff(cur, this.empty);
         let same = 0; for (const [x, y] of b) if (g.D[y * this.w + x] <= g.T) same++;
-        if (same > .65 * b.length) { this.removing = true; return { type: 'removed' }; }
+        let on = 0, off = 0; for (const b of all) for (const [x, y] of b) if (g.D[y * this.w + x] <= g.T) off++; else on++;
+        if (same > .65 * b.length && on < .35 * off) { if (!this.count) { this.dirty = false; return { type: 'clear' }; } this.removing = true; return { type: 'removed' }; } // otherwise it is still there, in a new place
       }
-      if (this.removing) return { type: 'none' };
       const dart = this.findDart(d, all, cur);
-      if (!dart) return { type: 'unsure' };
+      if (!dart) return { type: this.removing ? 'none' : 'unsure' };
+      if (this.sameDart(all, cur, dart, now)) return { type: this.removing ? 'none' : dart.score < 40 && now - this.last.at > 2000 ? 'unsure' : 'same' }; // unsure: perhaps a new dart hidden behind the others
+      this.removing = false; // one fell out, and here is the next throw
+      this.darts.push({ x: dart.x, y: dart.y }); this.last = { at: now, moved: now };
       this.count++;
       return dart;
+    }
+    // Is this a new dart, or one already counted that has drooped, slid or been nudged? One that moved uncovers bare board
+    // where it was, so it adds little to the picture. A new one adds a whole dart, and nobody throws two within a second.
+    sameDart(all, cur, dart, now) {
+      const mm2 = 1 / (this.ppm * this.ppm), g = this.count && this.empty && this.diff(cur, this.empty); let added = 0, bare = 0;
+      if (!this.count) this.marks = this.empty ? new Uint8Array(this.w * this.h) : null;
+      for (const b of all) for (const [x, y] of b) { const i = y * this.w + x, off = g && g.D[i] <= g.T; if (off) bare++; else added++; if (this.marks) this.marks[i] = off ? 0 : 1; }
+      added *= mm2; bare *= mm2;
+      if (this.count && this.last) {
+        const usual = this.sizes.length ? [...this.sizes].sort((a, b) => a - b)[this.sizes.length >> 1] : 1500, net = (added - bare) / usual, gap = bare / added;
+        const quick = now - this.last.moved < 1000 && now - this.last.at < 3000, near = Math.min(...this.darts.map(q => Math.hypot(q.x - dart.x, q.y - dart.y)));
+        const same = this.removing ? net < .55 || gap > .1 || dart.score < 90 : net < .12 || (quick ? net < .55 && (dart.score < 75 || near < 40 || gap > .15) // too soon for another throw
+          : now - this.last.at < 2000 ? net < .45 && gap > .15 && (dart.score < 75 || near < 40) : net < .3 && gap > .7);
+        if (same) { this.last.moved = now; return true; }
+      }
+      this.sizes.push(added); if (this.sizes.length > 15) this.sizes.shift();
+      return false;
     }
     // A shadow darkens red, green and blue by the same factor; a dart almost never does.
     dropShadows(d, cur) {
